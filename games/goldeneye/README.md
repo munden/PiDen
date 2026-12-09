@@ -53,7 +53,7 @@ builds an x86_64 GLES 2 program. Run it with `MESA_GLES_VERSION_OVERRIDE=2.0 ...
 
 ## Online play
 
-Built and seen working on x86_64 against a local pi-lobby server (two instances, one deathmatch played to its end, back to the lobby). **Untested on the device.** With the mod on, press Y on the folder menu to open the lobby: list, create, join, ready, host starts. Each player sees one full-screen view; the host simulates, clients mirror it (see `docs/online.md`). Pickups, doors and projectiles run locally on every machine; positions, health, deaths and scores come from the host. Known problems: the end-of-match score screen shows wrong numbers; the converter must be re-run (`prepare-assets`) so the multiplayer stage setups exist; robustness cases (stalls, server restart, latency) and the bandwidth/CPU measurements are not done yet.
+Built and seen working on x86_64 against a local pi-lobby server (two instances, one deathmatch played to its end, back to the lobby). **Untested on the device.** With the mod on, press Y on the folder menu to open the lobby: list, create, join, ready, host starts. Each player sees one full-screen view; the host simulates, clients mirror it (see `docs/online.md`). Pickups, doors and projectiles run locally on every machine; positions, health, deaths and scores come from the host. **Re-run `prepare-assets` after updating:** the converter now also emits the multiplayer stage setups (`Ump_setup*Z`); without them an online match crashes when the stage loads. Not seen yet: 3 or 4 players, stalls, latency, the Pi. Details in `docs/online.md`.
 
 ## What was verified
 

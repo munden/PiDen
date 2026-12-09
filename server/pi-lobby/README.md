@@ -7,7 +7,7 @@ during a match. It stores nothing: no accounts, no files, no logs of who played.
 ## Install or update (DigitalOcean web console, as root)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/munden/pi-games/claude/great-franklin-wi51lr/server/pi-lobby/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/munden/PiDen/main/server/pi-lobby/install.sh | sh
 ```
 
 That builds `pilobby.c` (one C file, no libraries) and runs it as the service `pilobby`, as its own unprivileged user,

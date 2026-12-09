@@ -1,130 +1,84 @@
-# Online play (GoldenEye deathmatch): design, partly built
+# Online play (GoldenEye deathmatch): as built
 
-Status: lobby, match start, input/pose/health/death/respawn/score mirroring and match end work between two x86_64 instances (untested on the device). Wire formats as built: `PKT_INPUT` client to host, 30 bytes at about 20 Hz (kind, seq, ack, buttons, stick x/y, x y z theta verta as floats, flags); `PKT_SNAP` host broadcast at about 15-20 Hz (kind, seq, host ms, player count, game-over flag, then per player 28 bytes: buttons, stick, five floats, health and armour in 1/200, flags, pad; then an n by n kill matrix); `PKT_END` when the host sees game over. Measured on loopback: host about 1.1 KB/s up, client about 0.65 KB/s up, tick work 27 to 58 us. Not yet measured: 3 and 4 players, latency, Pi CPU. Known problems: end-of-match score numbers are garbage; no pause online; the death screen needs about 8 s before the respawn press counts.
+Status: built and seen working on **x86_64 only** (two game instances on one PC, a local pi-lobby server, Mesa
+software GL). **Untested on the device (Pi Zero 2 W)**, untested over a real network, untested with 3 or 4 players,
+untested with added latency. `games/goldeneye/build.sh` lists the feature `net` because a two-player match was played
+to its end and the failure cases below were seen; read "Known problems" before relying on it.
 
-Status: **design only**. The server (`server/pi-lobby/`, protocol v2) is written and tested. The in-game lobby and
-the match are not written yet, so nothing here has run in the game, and the feature word `net` is not set by
-`games/goldeneye/build.sh`. Everything below the "Server" section is a plan, not a description of working code.
-Untested on the device.
+## What it does
 
-## Goals and limits
+With the mod "Online lobby" on (`GE_NET_HOST`, `GE_NET_PORT` default 27007, name from `PIDEN_PLAYER_NAME`, 15 characters
+at most), press Y on the file/folder menu. The lobby screen connects to the server, lists open games (only games of
+the same build), lets you create a game (2 to 4 players, level, length or score limit, weapon set, health; title
+"<name>'s game"), join, mark ready, and lets the host start when everybody is ready. All machines then load the same
+multiplayer level with N players; each machine shows one full-screen view of its own player. At the end, everybody is
+back in the lobby. Messages are shown for: server unreachable, version mismatch, game full, game gone, host left (the
+server hands the lobby to the next player, who gets a toast), kicked for flooding, connection lost mid-match.
 
-- 2 to 4 players over the internet, Pi Zero 2 W as a comfortable client (no accounts, a name only), through
-  `pi.munden.org:27007`.
-- Deathmatch only; level, scenario, weapon set, time and score limit and characters chosen by the host.
-- Every machine shows its own player full screen (no split screen online).
+## How it works
 
-## Why not lockstep
+- **No lockstep.** The engine is not frame-deterministic, so every machine runs the whole engine with all players
+  and the host's state is mirrored. Clients and server are the same program for every platform; the build id is
+  fnv1a("goldeneye|v<NET_VERSION>|<rom id>"), not tied to the CPU.
+- **Local player (all machines): predicted locally.** Movement, looking and the weapon animation run on your own
+  machine with no delay. Your pose is client-authoritative: the host trusts it (cheating possible, accepted).
+- **Other players: dead reckoning.** Their pads are fed from the last reported buttons and sticks, so they walk, fire
+  and use doors through the engine's normal path; their position is blended toward the reported pose (alpha 0.35 per
+  tick, snap beyond 160 units) and their angles follow the pose.
+- **Decided by the host:** damage (a client's `record_damage_kills` does nothing), health, armour, death, the kill
+  table, score and the end of the match. Clients apply health, armour, the dead flag and the kill matrix from the
+  snapshot; a client's own death is started when the snapshot says dead, its respawn is its own button press (after
+  the engine's death screen, about 8 s). A puppet still dead on a machine where the host says alive is respawned.
+- **Simulated locally on every machine, not mirrored:** pickups (they disappear on all machines because the puppet
+  walks over them, seen), doors, projectiles, explosions. This can drift (a rocket may land differently); weapon
+  variety and explosions are **not tested**.
+- No pausing online. The host sets game over; clients get `PKT_END` and show the score screen; leaving the score
+  screen returns to the lobby.
 
-GoldenPi is not frame-deterministic (floating point, wall-clock timers, `osGetCount`, different ABIs on x86 and
-aarch64), and its own `net.c` is a lockstep input-exchange client that assumes identical simulations. Running it on a
-Pi Zero 2 W against an x86 host would desync within seconds. The design is therefore **host-authoritative state
-mirroring**, which also tolerates the different float behaviour of the machines.
+## Wire format (inside the server's RELAY, protocol v2)
 
-Reuse of upstream code, evaluated: `port/src/net.c` and `net.h` give a TCP client (connect, framing, the old v1
-lobby messages) that we can borrow the socket and framing code from. The lockstep layer and the v1 lobby messages are
-not usable. So: transport reused in spirit, protocol and game logic written fresh.
+All little-endian.
 
-## Roles
+- `PKT_INPUT` (client to host, TOHOST, about 20 Hz, 30 bytes): kind, u16 seq, u16 ack of the last snapshot, u16
+  buttons, s8 stick x, s8 stick y, f32 x y z theta verta, u8 flags (bit 0 dead).
+- `PKT_SNAP` (host, BCAST, about 15 Hz): kind, u16 seq, u32 host ms, u8 players, u8 game over, then per player 28
+  bytes (u16 buttons, s8 x, s8 y, five f32 pose, u8 health*200, u8 armour*200, u8 flags (bit 0 dead, bit 1 present),
+  u8 pad), then an n by n kill matrix of u8.
+- `PKT_END`: the host saw game over.
+- The server speaks START (seed, player count, your player, host player, 128 byte settings), LOBBIES, LOBBY,
+  RELAY, DROP, ENDED, ERROR, PONG; see `server/pi-lobby/PROTOCOL.md`.
 
-- **Server (pi-lobby):** lobby list, ready flags, relay. Knows nothing about the game. Match-blind. See
-  `server/pi-lobby/PROTOCOL.md`.
-- **Host:** one of the players. Runs the full game simulation for its own player, receives every client's pose and
-  fire events, and is the authority for **damage, death, respawn, pickups, score and match end**.
-- **Client:** moves its own player locally (client-authoritative movement, so there is no lag in controls), sends its
-  pose and shots to the host, and shows the others as interpolated puppets. Its health, ammo, score and the match
-  clock come from the host.
+## Measured (loopback, x86_64, 2 players, one machine; not a network, not a Pi)
 
-Client-authoritative movement allows speed or position cheating. This is accepted: friends' games, no ranking, no
-accounts. The host can still reject impossible moves (speed limit check) later; not planned for the first version.
+Host: 1.07 KB/s up, 0.73 KB/s down, 15 snapshots/s sent, 20 inputs/s received, network code per tick 10 to 27 us.
+Client: 0.65 KB/s up, 1.13 KB/s down, 15 snapshots/s received, 20 inputs/s sent, 14 to 58 us per tick. Round trip to
+the local server 10 to 20 ms. Puppet error is 0 on a still scene. Per extra player the host's snapshot grows by 28
+bytes and its input traffic by about 0.65 KB/s (extrapolated, not measured). Pi CPU cost: not measured. Added latency
+(100/250 ms): not measured.
 
-## Tick rates
+## Seen working (x86_64, two instances)
 
-| Stream | Rate | Direction |
-|---|---|---|
-| POSE (own position, aim, weapon, flags) | 20 Hz | client to host (TOHOST) |
-| SNAPSHOT (all players' poses plus per-player state) | 20 Hz | host to each client (TO, per recipient, since each gets its own health and ammo) |
-| EVENT (shots, hits, deaths, pickups, chat-free) | on occurrence, reliable (TCP) | both ways |
-| PING | every 2 s inside a match (server idle limit is 30 s) | both |
+Lobby flow and every screen above; both instances reach the level and move (positions agree within 1 unit); each
+sees the other's body; punching damages and kills, the kill and score agree on both sides and on the score screen
+(host 0, client 5); respawn on both sides; a weapon pickup disappears on both; a first-to-5 match was played to its
+end and both returned to the lobby. Client killed mid-match: the host leaves the stage with "Everyone else left the
+game." and is back in the lobby. Host killed mid-match: the client leaves with "The host left the game." and becomes
+host of the lobby. Server killed in a lobby or mid-match: both show "Cannot reach the server" and B returns to the
+game's own menu; the server restarted, retry reconnects. A client of another build sees an empty list and cannot join
+(the server answers "that game is gone").
 
-TCP is used throughout (`TCP_NODELAY`); it gives order and delivery, at the price of head-of-line blocking on a lossy
-link. Acceptable for a first version; stale POSE packets are skipped by sequence number (`RELAY.seq`) when they pile
-up.
+## Limits and known problems
 
-## Packets (inside RELAY, after the sequence number)
-
-All little-endian. The first byte is the message kind.
-
-```
-1 POSE      u8 kind, u32 client_tick, i32 x,y,z (game units, 1/16), i16 yaw, i16 pitch (65536 = 360 deg),
-            i16 vx,vz, u8 weapon, u8 flags (crouch, firing, reloading, aiming, dead)         ~ 28 bytes
-2 FIRE      u8 kind, u8 weapon, i32 origin xyz, i16 yaw, i16 pitch, u32 client_tick           ~ 20 bytes
-3 SNAPSHOT  u8 kind, u32 host_tick, u8 n, n x { u8 player, same fields as POSE, u8 health, u8 armor },
-            then own ammo[2], score table (u8 kills, u8 deaths per player), u16 seconds left  ~ 30 + 30 n bytes
-4 EVENT     u8 kind, u8 type (hit, kill, respawn, pickup, spawn_prop, match_end), type-specific payload, <= 24 bytes
-5 BYE       u8 kind (client leaving cleanly)
-```
-
-Estimated bandwidth for 4 players: a client sends ~28 B x 20 Hz = 0.6 KB/s and receives ~120 B x 20 Hz = 2.4 KB/s
-(TCP/IP headers add about 40 bytes a packet: roughly 3 + 2 KB/s). The host sends 3 x 2.4 KB/s and receives 3 x 0.6 KB/s.
-**Estimates, not measurements.**
-
-## What is authoritative
-
-- Movement: the owner of the player.
-- Shots: a client sends FIRE; the host replays the ray against the host's world (level collision) and its own copy of
-  every player's last known position (a short rewind by the sender's reported latency is a possible refinement, not
-  planned) and applies damage. Clients show shot effects immediately (muzzle flash, sound) and wait for the host's
-  hit/kill EVENT for health and score.
-- Health, armor, ammo of pickups, death, respawn point and time, score, time and score limit, end of match: host.
-- Props the engine spawns (dropped weapons, destroyed items): host announces them in EVENTs; clients do not simulate
-  their own.
-
-## Interpolation
-
-Remote players are drawn from the last two snapshots with a fixed delay of two snapshot intervals (100 ms),
-linear on position, shortest-arc on yaw. A puppet that has not been updated for 1 s freezes; for 5 s it is removed
-as disconnected. The local player is never corrected, except on respawn (host-given position).
-
-## Joining, leaving, host leaving
-
-- Lobby: the player enters a name (`PIDEN_PLAYER_NAME`, default `PLAYER`), connects to `GE_NET_HOST:GE_NET_PORT`
-  (defaults `pi.munden.org`, 27007), lists open games, creates one (title, max players 2 to 4, settings) or joins
-  one, toggles ready; the host starts when at least one other player is ready. All text and settings errors are
-  shown on screen in plain words; the lobby is controller-only.
-- Match settings (the 128-byte settings blob in the server's SETTINGS): level, scenario (deathmatch only at first),
-  weapon set, time limit (minutes), score limit (kills), characters (one head per player, chosen by the owner).
-- Build id: a hash of the program's GoldenPi commit and the PiDen overlay version. The server only shows lobbies of
-  the same game id (`goldeneye`) and build id, so mismatched programs never meet.
-- A client that leaves: the others get DROP; its player is removed from the match and its score kept in the table.
-  With fewer than two players left the match ends.
-- The host leaves or loses its connection: the match ends for everyone (the server sends ENDED and the lobby opens
-  again). There is no host migration: the host has the only copy of the state.
-- Late joining is not supported (the server refuses JOIN while a match runs).
-
-## Limits
-
-- 4 players, one level at a time, no spectators, no voice or text chat.
-- The Pi Zero 2 W has to run the game at 426x240 or lower and the network code at about 20 Hz; the network work per
-  frame is small (a few hundred bytes), but frame rate is the limit, not bandwidth.
-- A host on a slow Pi limits everybody; hosting also needs the host's frame rate to stay near 20+ so that snapshots
-  arrive at 20 Hz.
-- Server cost: one small droplet (a 512 MB machine is enough). Memory under 10 MB, traffic a few KB/s per player.
+- 4 players, one level at a time, no spectators, no chat. No late join. No host migration during a match (the match
+  ends); in the lobby the server picks a new host.
+- Not seen: 3 or 4 players, stalls and bursts of 1 to 2 s, weapon variety, explosions, latency, the Pi.
+- The converter must emit the multiplayer stage setups (`Ump_setup*Z`); re-run `prepare-assets` after this update.
+- Death screen delay is the engine's (about 8 s). Test hooks (`GE_NET_DEBUG`, `GE_NET_LOCALTEST`, `GE_NET_AUTO*`,
+  `GE_NET_TEST_FLOOD`, `GE_NET_TEST_BUILD`) are for development; they do nothing unless set.
+- Patches to GoldenPi's `src/` (hooks only): `ports/goldeneye/patches/0001..0003`.
 
 ## Privacy
 
 No accounts, no passwords, no persistent identifiers. The server sees the player's name, the IP address of the
-connection and the game/build id while connected. It keeps no files and no logs of who played (the systemd unit logs
-only start and stop messages; verbose logging is off by default). Names are reduced to printable ASCII.
-
-## Open decisions for the implementation
-
-1. Engine seam: remote players need engine player structs on the host (seats) and puppets on clients, drawn by the
-   engine's own player/prop code. Plan: use the engine's multiplayer stage with N player structs, drive remote seats
-   through the joy playback seam on the host, and show the local view only (a small patch to the viewport code in
-   `ports/goldeneye/patches/`).
-2. Start of a match from port code, bypassing the MP menu: set the front.c globals and call
-   `frontChangeMenu(MENU_RUN_STAGE, 1)`.
-3. Where to apply SNAPSHOT puppets: after the engine's player update, before rendering.
-
-These are researched (see the notes in the report) but not implemented.
+connection and the game/build id while connected. It keeps no files and no logs of who played. Names are reduced to
+printable ASCII.

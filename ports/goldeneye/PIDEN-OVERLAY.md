@@ -38,3 +38,14 @@ The build needed no change to `CMakeLists.txt` or `cmake/`.
 
 Decision for the owner: if you consider the two items above safe to keep in PiDen, they can be added; nothing needs them
 to be here while the build can reach GoldenPi.
+
+## Online play (added)
+
+New port-layer files: `port/src/net.c`, `netmatch.c`, `netui.c`, `port/include/net.h`, `netmatch.h`, `port/nettest/`
+(headless self-test, `run-selftest.sh`). Small hooks in `port/src/libultra.c`, `input.c`, `fast3d/gfx_pc.cpp`.
+Patches to GoldenPi `src/` (`patches/`): `0001-online-hooks.patch` (lv.c, bondview2.c: net tick, other players' views
+skipped, one full-screen viewport, damage only on the host), `0002-player-prop-unsigned-enum.patch` (player.c,
+propobj.c: an unsigned enum compared `>= 0`, crashed the native build when a player model was created),
+`0003-mpmenu-score-text.patch` (mpmenu.c: the score screen read stale local values). The converter script
+`bundle/prepare-assets/d88_emit.py` now also converts the multiplayer stage setups. `features` lists `net`.
+All of it is x86_64-tested only (untested on the device); see `docs/online.md`.

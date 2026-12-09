@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs (or updates) the pi-lobby server on a Debian or Ubuntu machine. Run as root, for example pasted into the
 # DigitalOcean web console:
-#   curl -fsSL https://raw.githubusercontent.com/munden/pi-games/claude/great-franklin-wi51lr/server/pi-lobby/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/munden/PiDen/main/server/pi-lobby/install.sh | sh
 # It installs a C compiler if there is none, builds pilobby from the source next to this script (or downloads it),
 # and runs it as a service that starts at boot, as its own unprivileged user, on TCP port 27007 (PORT=... to change).
 # Remove again with: systemctl disable --now pilobby; rm /etc/systemd/system/pilobby.service /usr/local/bin/pilobby
 set -eu
 PORT=${PORT:-27007}
-SRC_URL=${SRC_URL:-https://raw.githubusercontent.com/munden/pi-games/claude/great-franklin-wi51lr/server/pi-lobby/pilobby.c}
+SRC_URL=${SRC_URL:-https://raw.githubusercontent.com/munden/PiDen/main/server/pi-lobby/pilobby.c}
 [ "$(id -u)" = 0 ] || { echo "run this as root (sudo sh install.sh)"; exit 1; }
 if ! command -v cc >/dev/null 2>&1; then
     echo "== installing the C compiler"
