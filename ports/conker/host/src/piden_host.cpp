@@ -8,6 +8,9 @@
 #include <cstring>
 #include <mutex>
 
+#include <dlfcn.h>
+#include <unistd.h>
+
 #include <SDL.h>
 
 #include "piden_host.h"
@@ -29,6 +32,33 @@ namespace piden {
         std::atomic<uint32_t> poll_ms{0};
     }
 
+    // Leaving because something outside our control went wrong (the display connection died, an exception nobody
+    // caught): ask the game to quit, give the runtime's saving thread (writes within 10 ms of a save) time to finish,
+    // say why in one line and exit with a non-zero status. Never abort().
+    [[noreturn]] void emergency_exit(const char* reason, int code) {
+        static std::atomic<bool> entered{false};
+        if (entered.exchange(true)) { for (;;) pause(); }   // a second thread got here too: the first one exits
+        std::fprintf(stderr, "[host] %s; leaving\n", reason);
+        try { ultramodern::quit(); } catch (...) {}
+        usleep(400 * 1000);
+        std::fflush(stdout);
+        std::fflush(stderr);
+        std::_Exit(code);
+    }
+
+    // Xlib calls exit() when the X connection breaks, from inside SDL, which ran the static destructors of the runtime
+    // with its threads still joinable (std::terminate -> abort). Take that path ourselves, cleanly.
+    namespace {
+        int x_io_error(void*) { emergency_exit("display connection lost", 1); }
+        void install_display_loss_handler() {
+            void* x11 = dlopen("libX11.so.6", RTLD_LAZY | RTLD_NOLOAD);
+            if (!x11) return;   // no X (KMSDRM): nothing to lose
+            using SetIOErr = void* (*)(int (*)(void*));
+            if (auto f = (SetIOErr)dlsym(x11, "XSetIOErrorHandler")) f(x_io_error);
+            dlclose(x11);
+        }
+    }
+
     void request_quit() { quit_flag = true; }
     bool quit_requested() { return quit_flag.load(); }
     void vi_callback() { ++vi_count; }
@@ -45,15 +75,14 @@ namespace piden {
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        // Full screen (desktop resolution, no mode switch) unless a window is asked for: PIDEN_WINDOWED=1, or
+        // CONKER_WINDOW=WxH (tests). The 4:3 picture is centred with black bars by the present pass.
         int w = 640, h = 480;
         Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
         const char* ws = std::getenv("CONKER_WINDOW");
-        const char* drv = SDL_GetCurrentVideoDriver();
-        bool kms = drv && (std::strcmp(drv, "KMSDRM") == 0 || std::strcmp(drv, "kmsdrm") == 0);
-        const char* fs = std::getenv("CONKER_FULLSCREEN");
-        bool full = kms || (fs && fs[0] == '1');
-        if (ws && std::sscanf(ws, "%dx%d", &w, &h) == 2) { full = false; }
-        if (full) {
+        const char* pw = std::getenv("PIDEN_WINDOWED");
+        bool windowed = (pw && pw[0] == '1') || (ws && std::sscanf(ws, "%dx%d", &w, &h) == 2);
+        if (!windowed) {
             SDL_DisplayMode dm;
             if (SDL_GetDesktopDisplayMode(0, &dm) == 0) { w = dm.w; h = dm.h; }
             flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
@@ -64,6 +93,7 @@ namespace piden {
             return nullptr;
         }
         SDL_ShowCursor(SDL_DISABLE);
+        install_display_loss_handler();
         return g_window;
     }
 

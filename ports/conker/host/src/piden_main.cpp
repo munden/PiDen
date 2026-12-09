@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <exception>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -160,6 +161,7 @@ static void write_mods_json() {
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     install_handlers();
+    std::set_terminate([] { piden::emergency_exit("fatal: unhandled exception or thread destroyed while joinable", 70); });
 
     std::filesystem::path rom_path, data_dir;
     int seconds = 0;

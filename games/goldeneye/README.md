@@ -23,7 +23,7 @@ do not share them. Settings and saves are `data/ge007.ini` and `data/ge007.eep` 
 ## Mods
 
 All are keys of `ge007.ini` that exist in the port source; `run.sh` writes them before each start.
-The **Online lobby** entry is greyed out: GoldenPi has the network client but does not start it or read `GE_NET_*` yet.
+The **Online lobby** entry needs the `net` feature, which this overlay builds in (untested on the device).
 
 ## Bridge adoption (done)
 
@@ -53,8 +53,7 @@ builds an x86_64 GLES 2 program. Run it with `MESA_GLES_VERSION_OVERRIDE=2.0 ...
 
 ## Online play
 
-Not working yet. `server/pi-lobby/` (protocol v2) and `docs/online.md` (the design) exist; the in-game lobby and the
-match are **not written**, so `build.sh` does not list the feature `net` and the Online lobby mod stays greyed out.
+Built and seen working on x86_64 against a local pi-lobby server (two instances, one deathmatch played to its end, back to the lobby). **Untested on the device.** With the mod on, press Y on the folder menu to open the lobby: list, create, join, ready, host starts. Each player sees one full-screen view; the host simulates, clients mirror it (see `docs/online.md`). Pickups, doors and projectiles run locally on every machine; positions, health, deaths and scores come from the host. Known problems: the end-of-match score screen shows wrong numbers; the converter must be re-run (`prepare-assets`) so the multiplayer stage setups exist; robustness cases (stalls, server restart, latency) and the bandwidth/CPU measurements are not done yet.
 
 ## What was verified
 

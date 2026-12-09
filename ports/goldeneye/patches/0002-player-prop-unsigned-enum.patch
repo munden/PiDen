@@ -1,0 +1,22 @@
+--- a/src/game/player.c
++++ b/src/game/player.c
+@@ -624,7 +624,7 @@
+     {
+         wepid = getCurrentPlayerWeaponId(hand);
+         prop = getPropForHeldItem(wepid);
+-        if (prop >= 0)
++        if ((s32)prop >= 0)
+         {
+             flags = ((hand * 4) == 0)
+                   ? 0
+--- a/src/game/propobj.c
++++ b/src/game/propobj.c
+@@ -14601,7 +14601,7 @@
+     {
+         propid = getPropForHeldItem(item);
+ 
+-        if ((propid >= 0) && (bondinvHasInvItem(item) != 0))
++        if (((s32)propid >= 0) && (bondinvHasInvItem(item) != 0))
+         {
+             prop = something_with_generating_object(playerchr, propid, item, 0x20000000, NULL, NULL);
+ 

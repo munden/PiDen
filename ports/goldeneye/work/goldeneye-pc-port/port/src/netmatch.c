@@ -27,6 +27,7 @@
 #include "mpmenu.h"
 #include "lv.h"
 #include "gun.h"
+#include "chrai.h"
 #include "system.h"
 
 #include "net.h"
@@ -123,6 +124,7 @@ static struct {
     int      wasLive;
     RPad     pad[NET_MAX_PLAYERS];  /* pads of the other players */
     RPose    pose[NET_MAX_PLAYERS]; /* latest reported/snapshot pose per player */
+    uint8_t  prevDead[NET_MAX_PLAYERS];
     uint8_t  health[NET_MAX_PLAYERS], armour[NET_MAX_PLAYERS], lastHealth[NET_MAX_PLAYERS], lastArmour[NET_MAX_PLAYERS];
     uint8_t  dead[NET_MAX_PLAYERS];
     uint8_t  present[NET_MAX_PLAYERS];
@@ -406,6 +408,7 @@ static void onDrop(int player)
 /* ---- starting and leaving ---- */
 void netMatchBegin(const NetStart *st)
 {
+    (void)netTakeEnded();   /* forget an ENDED from an earlier match */
     NetSettings *s = &M.set;
     memset(&M, 0, sizeof M);
     M.logOn = getenv("GE_NET_LOG") != NULL;
@@ -487,6 +490,20 @@ static void debugCommands(void)
             }
         } else if (!strncmp(line, "tp", 2) && sscanf(line + 2, "%f %f %f", &x, &y, &z) == 3) {
             placePlayer(M.me, x, y, z, 1);
+        } else if (!strncmp(line, "items", 5)) {
+            PropRecord *pr; int total = 0;
+            for (pr = g_ActivePropsHead; pr; pr = pr->next) {
+                if (pr->type != PROP_TYPE_WEAPON) continue;
+                if (total < 6) sysLogPrintf(LOG_NOTE, "netdbg: weapon prop #%d flags %02x regen %d at %.0f %.0f %.0f", total, pr->flags, (int)pr->timetoregen, pr->pos.f[0], pr->pos.f[1], pr->pos.f[2]);
+                total++;
+            }
+            sysLogPrintf(LOG_NOTE, "netdbg: %d weapon props active", total);
+        } else if (!strncmp(line, "tpweapon", 8) && sscanf(line + 8, "%d", &a) == 1) {
+            PropRecord *pr; int i = 0;
+            for (pr = g_ActivePropsHead; pr; pr = pr->next) {
+                if (pr->type != PROP_TYPE_WEAPON) continue;
+                if (i++ == a) { placePlayer(M.me, pr->pos.f[0], pr->pos.f[1] + 40.0f, pr->pos.f[2], 1); break; }
+            }
         } else if (!strncmp(line, "gun", 3)) {
             extern s32 get_ammo_in_hands_weapon(enum GUNHAND);
             s32 prev = get_cur_playernum();
@@ -532,10 +549,15 @@ static void applyClient(uint64_t now)
         if (M.health[k] != M.lastHealth[k] || k != M.me) p->bondhealth = M.health[k] / 200.0f;
         if (M.armour[k] != M.lastArmour[k] || k != M.me) p->bondarmour = M.armour[k] / 200.0f;
         M.lastHealth[k] = M.health[k]; M.lastArmour[k] = M.armour[k];
-        if (M.dead[k] && !p->bonddead) killPlayer(k);
+        if (k == M.me) {
+            /* own player: edges only, so a local respawn is not undone by a snapshot from before the host saw it */
+            if (M.dead[k] && !M.prevDead[k] && !p->bonddead) killPlayer(k);
+            else if (!M.dead[k] && M.prevDead[k] && p->bonddead) respawnPlayer(k);
+        } else if (M.dead[k] && !p->bonddead) killPlayer(k);
         /* a puppet that is alive on the host but still dead here: the death screen of a puppet never gets its
          * respawn button press in time, so respawn it explicitly (the pose snap puts it in the right place) */
-        else if (k != M.me && !M.dead[k] && p->bonddead && fresh) { respawnPlayer(k); M.pose[k].at = now; }
+        if (k != M.me && !M.dead[k] && p->bonddead && fresh) { respawnPlayer(k); M.pose[k].at = now; }
+        M.prevDead[k] = M.dead[k];
     }
     if (M.haveSnap) {
         int j;
@@ -611,6 +633,12 @@ static void matchTick(void)
             netSetMatchSink(NULL);
             sysLogPrintf(LOG_NOTE, "netmatch: left the stage");
         }
+        return;
+    }
+
+    /* the server ended the match under us: the host left, or everyone else did */
+    if (netTakeEnded() && M.phase == 2 && !g_gameOverFlag) {
+        netMatchAbort(M.isHost ? "Everyone else left the game." : "The host left the game.");
         return;
     }
 

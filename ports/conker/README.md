@@ -76,12 +76,19 @@ Binary: 12.3 MB stripped aarch64 (12.9 MB x86_64).
 - Data: `$PIDEN_GAME_DIR` (else `$PGR_SAVE_DIR`, else `./conker_data`): saves in `<dir>/saves/`
   (`conker.n64.us.1.0.bin`, 2 KB EEPROM, plus `.bak`), settings `general.json graphics.json sound.json`, mods in `<dir>/mods/`.
   No network is used at run time.
+- Window: full screen at the desktop size (no mode switch) by default, the 4:3 picture centred with black bars, scaled
+  with the chosen filter; `PIDEN_WINDOWED=1` or `CONKER_WINDOW=WxH` give a window (tests). Swaps only happen when a new
+  frame may be on screen (the game makes 30 per second, the VI runs at 60), or when frame.bmp / a screenshot is due.
+- Exit: `q`, SIGTERM/SIGINT/SIGHUP, SDL_QUIT/F10 and the bridge's quit request all end with status 0 after the save thread
+  finished. Losing the X connection ends with one line "display connection lost" and status 1 (Xlib's own exit() used
+  to run static destructors with joinable threads and abort()); an uncaught exception or terminate gives status 70 and a line.
+  `tools/test-exit.sh PROGRAM ROM [MODS_DIR] [SEED_SAVE]` checks all of these and that the save file is unchanged.
 - Render size `PIDEN_RES` / `PG_RENDER_RES` (`WxH`), filter `PIDEN_FILTER` / `PG_RENDER_FILTER` (`nearest`). The game picture is always
   4:3 and the render target is fitted to 4:3 (426x240 renders 320x240); it is scaled to the window by the present pass.
 - Bridge: `bridge/piden_bridge.c` is compiled from `$PIDEN_HOME` (nothing copied): input, `PIDEN_RUN` remote channel, preview frame (`frame.bmp`),
   home-button quit. `q` on the remote fifo, the bridge quit request and SIGTERM/SIGINT/SIGHUP all end the game within 0.1 s.
 - Debug: `CONKER_STATS=1` (stat line every 5 s), `CONKER_SHOT_EVERY=<frames>` + `CONKER_SHOT_DIR`, `CONKER_VSYNC=0|1`, `CONKER_VOLUME`,
-  `CONKER_WINDOW=WxH`, `CONKER_FULLSCREEN=1`, `CONKER_TRACE_VI`, `CONKER_DUMP_TASK`, `CONKER_TEX_DUMP`, `CONKER_DBG_NODEPTH|NOCULL|SHADER=f|s|t`.
+  `CONKER_WINDOW=WxH`, `CONKER_FULLSCREEN=1`, `CONKER_PEEK=0x800D2144,...` (bytes of game memory in the stat line), `CONKER_TRACE_VI`, `CONKER_DUMP_TASK`, `CONKER_TEX_DUMP`, `CONKER_DBG_NODEPTH|NOCULL|SHADER=f|s|t`.
 
 ### Settings and mods that work without the launcher
 
@@ -92,6 +99,8 @@ Binary: 12.3 MB stripped aarch64 (12.9 MB x86_64).
 - Options, `<dir>/general.json graphics.json sound.json` or env for one run: `CONKER_OPT_CONKER_DETAIL=AlwaysHighest|Original`,
   `CONKER_OPT_REMEMBER_CHEAT_CODES=On|Off`, `CONKER_OPT_MP_CHARACTERS=Original|12|16`; `sound.json`: `music_volume`, `effects_volume`,
   `speech_volume` (0..100), `sound_mode` (`Stereo|Mono|Headphones`) (loaded, effect not checked).
+- skip_cutscenes: L skips a cutscene, also ones never watched; START skips the opening after ~10 s (option `skip_unskippable`, default On).
+  cheats: options `infinite_health` (default On), `infinite_lives` (On), `max_cash` (Off), in `<dir>/mod_config/conker_cheats.json`.
 - Do NOT work without the launcher / RT64: `show_fps`, `cutscene_aspect`, widescreen, mouse/gyro/look and aim options (`look_*`, `aim_*`; stubbed as no-ops),
   save states, texture packs, achievements, netplay.
 

@@ -65,6 +65,7 @@ bool load_gl() {
 SDL_Window* g_window = nullptr;
 SDL_GLContext g_ctx = nullptr;
 int g_win_w = 0, g_win_h = 0;
+int g_pic_x = 0, g_pic_y = 0, g_pic_w = 0, g_pic_h = 0;   // where the 4:3 picture sits in the window (present())
 bool g_nearest_present = false;
 int g_frame_w = 0, g_frame_h = 0;
 std::string g_version;
@@ -517,6 +518,7 @@ void present(int rt, float u0, float v0, float u1, float v1) {
     int w = g_win_w, h = g_win_w * 3 / 4;
     if (h > g_win_h) { h = g_win_h; w = g_win_h * 4 / 3; }
     int x = (g_win_w - w) / 2, y = (g_win_h - h) / 2;
+    g_pic_x = x; g_pic_y = y; g_pic_w = w; g_pic_h = h;
     const RT& r = g_rts[rt];
     bool up = (w > r.w || h > r.h);
     blit_quad(u0, v0, u1, v1, x, y, w, h, r.tex, !(g_nearest_present && up));
@@ -555,8 +557,10 @@ bool screenshot_rgba(int rt, std::vector<uint8_t>& out, int* w, int* h) {
     int ww, hh;
     if (rt >= 0) { bind_rt(rt); ww = g_rts[rt].w; hh = g_rts[rt].h; }
     else { bind_rt(-1); SDL_GL_GetDrawableSize(g_window, &ww, &hh); }
+    int x0 = 0, y0 = 0;
+    if (rt < 0 && g_pic_w > 0) { x0 = g_pic_x; y0 = g_pic_y; ww = g_pic_w; hh = g_pic_h; }   // the picture, without the black bars
     out.resize((size_t)ww * hh * 4);
-    glReadPixels(0, 0, ww, hh, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+    glReadPixels(x0, y0, ww, hh, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
     *w = ww; *h = hh;
     return true;
 }

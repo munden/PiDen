@@ -20,7 +20,7 @@ namespace {
 
     class GlesRenderer : public ultramodern::renderer::RendererContext {
     public:
-        GlesRenderer(uint8_t* rdram, SDL_Window* win) {
+        GlesRenderer(uint8_t* rdram, SDL_Window* win) : rdram_(rdram) {
             setup_result = ultramodern::renderer::SetupResult::GraphicsDeviceNotFound;
             chosen_api = ultramodern::renderer::GraphicsApi::Auto;
             if (!win) return;
@@ -55,6 +55,7 @@ namespace {
             if (!ok_) return;
             f3d::run_task((uint32_t)task->t.data_ptr);
             ++dls_;
+            dirty_ = true;
         }
         void send_dummy_workload(uint32_t) override {}
 
@@ -81,6 +82,15 @@ namespace {
                 float rows = (ve - vs) * (float)(vi->VI_Y_SCALE_REG & 0xFFF) / 2048.0f;
                 crop_u_ = (cols >= 16 && cols < w) ? cols / (float)w : 1.0f;
                 crop_v_ = (rows >= 16 && rows < h) ? rows / (float)h : 1.0f;
+            }
+            // The game renders 30 frames a second and the VI runs at 60: swap only when something new can be on screen
+            // (a display list ran, or the VI shows another buffer / crop), or when a preview/screenshot is due.
+            // On vc4 every swap costs a full-screen pass.
+            {
+                uint32_t key[4] = {origin, (uint32_t)(crop_u_ * 4096), (uint32_t)(crop_v_ * 4096), (uint32_t)last_rt_};
+                bool want_shot = piden::preview_wanted() || (piden::opts.screenshot_every && (frames_ % piden::opts.screenshot_every) == 0);
+                if (!dirty_ && !want_shot && have_key_ && !std::memcmp(key, last_key_, sizeof(key))) { ++skipped_; return; }
+                std::memcpy(last_key_, key, sizeof(key)); have_key_ = true; dirty_ = false;
             }
             if (last_rt_ >= 0) gfx::present(last_rt_, 0, 1.0f - crop_v_, crop_u_, 1.0f);
             else gfx::present_black();
@@ -113,8 +123,19 @@ namespace {
             const auto& st = f3d::frame_stats();
             acc_draws_ += st.draws; acc_tris_ += st.tris; acc_rects_ += st.rects; acc_binds_ += st.tex_binds;
             if (now - last_report_ < std::chrono::seconds(5)) return;
+            // CONKER_PEEK=0x800D2144,0x800CC49A: bytes of game memory (N64 addresses) in the stat line, for checking mods
+            if (const char* pk = std::getenv("CONKER_PEEK")) {
+                std::printf("[peek]");
+                for (const char* q = pk; *q;) {
+                    char* e; unsigned long a = std::strtoul(q, &e, 0);
+                    if (e == q) break;
+                    std::printf(" %lx=%u", a, (unsigned)rdram_[(a & 0x1FFFFFF) ^ 3]);
+                    q = (*e == ',') ? e + 1 : e;
+                }
+                std::printf("\n");
+            }
             double s = std::chrono::duration<double>(now - last_report_).count();
-            std::printf("[gfx] %.1f presents/s, %.1f dl/s; per present: %.0f draws %.0f tris %.0f rects %.0f tex binds; tex uploads %u (%.1f MB)\n",
+            std::printf("[gfx] %.1f swaps/s, %.1f dl/s; per present: %.0f draws %.0f tris %.0f rects %.0f tex binds; tex uploads %u (%.1f MB)\n",
                 (frames_ - last_frames_) / s, (dls_ - last_dls_) / s,
                 acc_draws_ / double(frames_ - last_frames_ + 1), acc_tris_ / double(frames_ - last_frames_ + 1),
                 acc_rects_ / double(frames_ - last_frames_ + 1), acc_binds_ / double(frames_ - last_frames_ + 1),
@@ -131,7 +152,10 @@ namespace {
             SDL_SaveBMP(s, name);
             SDL_FreeSurface(s);
         }
-        bool ok_ = false;
+        uint8_t* rdram_ = nullptr;
+        bool ok_ = false, dirty_ = true, have_key_ = false;
+        uint32_t last_key_[4] = {};
+        uint64_t skipped_ = 0;
         int last_rt_ = -1;
         float crop_u_ = 1.0f, crop_v_ = 1.0f;
         uint64_t frames_ = 0, dls_ = 0, last_frames_ = 0, last_dls_ = 0;

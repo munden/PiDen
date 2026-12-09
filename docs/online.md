@@ -1,4 +1,6 @@
-# Online play (GoldenEye deathmatch): design
+# Online play (GoldenEye deathmatch): design, partly built
+
+Status: lobby, match start, input/pose/health/death/respawn/score mirroring and match end work between two x86_64 instances (untested on the device). Wire formats as built: `PKT_INPUT` client to host, 30 bytes at about 20 Hz (kind, seq, ack, buttons, stick x/y, x y z theta verta as floats, flags); `PKT_SNAP` host broadcast at about 15-20 Hz (kind, seq, host ms, player count, game-over flag, then per player 28 bytes: buttons, stick, five floats, health and armour in 1/200, flags, pad; then an n by n kill matrix); `PKT_END` when the host sees game over. Measured on loopback: host about 1.1 KB/s up, client about 0.65 KB/s up, tick work 27 to 58 us. Not yet measured: 3 and 4 players, latency, Pi CPU. Known problems: end-of-match score numbers are garbage; no pause online; the death screen needs about 8 s before the respawn press counts.
 
 Status: **design only**. The server (`server/pi-lobby/`, protocol v2) is written and tested. The in-game lobby and
 the match are not written yet, so nothing here has run in the game, and the feature word `net` is not set by

@@ -17,6 +17,8 @@
 #else
 #include <SDL.h>
 #include "system.h"
+extern void *calloc(size_t, size_t);   /* the game build's shimmed stdlib.h does not declare these */
+extern void free(void *);
 #define NETLOG(...) sysLogPrintf(LOG_NOTE, "net: " __VA_ARGS__)
 #endif
 
@@ -39,6 +41,12 @@ uint32_t netBuildId(void)
     h = fnv1a(h, v);
     h = fnv1a(h, "|");
     h = fnv1a(h, ROM_ID_STR);
+    {   /* test hook: GE_NET_TEST_BUILD=<hex> makes this client look like a different build (mismatch tests) */
+        const char *o = getenv("GE_NET_TEST_BUILD");
+        uint32_t x = 0;
+        while (o && *o) { int c = *o++; x = (x << 4) | (uint32_t)((c >= 'a') ? c - 'a' + 10 : (c >= 'A') ? c - 'A' + 10 : c - '0'); }
+        h ^= x;
+    }
     return h ? h : 1;
 }
 
@@ -123,7 +131,7 @@ typedef struct ConnJob {
 static struct {
     int      state;
     int      fd;
-    int      errKind, srvErr;
+    int      errKind, srvErr, sendBroken;
     char     err[128];
     char     host[128];
     int      port;
@@ -241,7 +249,7 @@ static void abandonJob(void)
 
 static void txMsg(uint8_t type, const void *payload, int len)
 {
-    if (N.state == NETC_ERROR || N.state == NETC_OFF) return;
+    if (N.state == NETC_ERROR || N.state == NETC_OFF || N.sendBroken) return;
     if (len > 1400) return;
     if (N.txLen + 3 + len > TX_MAX) { setErr(NETE_TIMEOUT, "the connection is too slow"); return; }
     uint16_t l = (uint16_t)(len + 1);
@@ -272,7 +280,8 @@ static void flushTx(void)
         } else if (n < 0 && errno == EINTR) {
             continue;
         } else {
-            setErr(NETE_UNREACHABLE, "the connection to the server was lost");
+            /* the peer is gone: stop writing, but let netPump read what it sent before closing (its last ERROR) */
+            N.txLen = 0; N.sendBroken = 1;
             return;
         }
     }
@@ -385,6 +394,7 @@ static void handle(uint8_t type, const uint8_t *p, int len)
         break;
     case S_PONG:
         if (len >= 4) {
+            N.srvErr = 0;   /* the server is talking normally again: an earlier SLOW DOWN is forgiven */
             uint32_t now = (uint32_t)(netNowUs() / 1000u);
             uint32_t rtt = now - rd32(p);
             if (rtt < 60000) {
@@ -415,7 +425,7 @@ int netStart(const char *host, int port, const char *name)
     snprintf(N.name, sizeof N.name, "%s", name && *name ? name : "PLAYER");
     N.err[0] = 0;
     N.errKind = NETE_NONE;
-    N.srvErr = 0;
+    N.srvErr = 0; N.sendBroken = 0;
     N.rxLen = N.txLen = 0;
     N.gotStart = N.gotEnded = N.gotErr = 0;
     N.inMatch = 0;
@@ -459,6 +469,7 @@ int netServerErrorCode(void) { return N.srvErr; }
 int netPump(void)
 {
     uint64_t now = netNowUs();
+    int closed = 0;
 
     if (N.state == NETC_CONNECTING && N.fd < 0 && N.job) {
         int st = __atomic_load_n(&N.job->state, __ATOMIC_ACQUIRE);
@@ -479,7 +490,7 @@ int netPump(void)
             N.lastRx = now;
             N.lastPing = now;
         } else if (st == JOB_DONE_FAIL) {
-            char e[96];
+            char e[192];
             ConnJob *j = N.job;
             snprintf(e, sizeof e, "%s", j->err);
             N.job = NULL;
@@ -502,17 +513,11 @@ int netPump(void)
             if (N.rxLen < RX_MAX) continue;
             break;
         }
-        if (n == 0) {
-            if (N.state != NETC_ERROR) {
-                if (N.srvErr == 9) setErr(NETE_FLOOD, "kicked by the server: too much data sent too fast");
-                else setErr(NETE_UNREACHABLE, "the server closed the connection");
-            }
-            return N.state;
-        }
+        if (n == 0) { closed = 1; break; }
         if (errno == EAGAIN || errno == EWOULDBLOCK) break;
         if (errno == EINTR) continue;
-        setErr(NETE_UNREACHABLE, "the connection to the server was lost");
-        return N.state;
+        closed = 2;   /* reset: still look at what arrived before it (the server's last ERROR) */
+        break;
     }
     {
         int off = 0;
@@ -526,6 +531,15 @@ int netPump(void)
             off += 2 + l;
         }
         if (off) { memmove(N.rx, N.rx + off, N.rxLen - off); N.rxLen -= off; }
+    }
+    if (!closed && N.sendBroken) closed = 2;
+    if (closed) {
+        if (N.state != NETC_ERROR) {
+            if (N.srvErr == 9) setErr(NETE_FLOOD, "too much data was sent too fast");
+            else if (closed == 1) setErr(NETE_UNREACHABLE, "the server closed the connection");
+            else setErr(NETE_UNREACHABLE, "the connection to the server was lost");
+        }
+        return N.state;
     }
 
     if (N.state == NETC_ONLINE && now - N.lastPing > PING_EVERY_US) {

@@ -31,6 +31,7 @@ namespace piden {
     void vi_callback();
     void request_quit();            // from SIGTERM/q: asks the game to leave through ultramodern::quit()
     bool quit_requested();
+    [[noreturn]] void emergency_exit(const char* reason, int code);   // flush, one line on stderr, _Exit(code)
     void write_preview(const uint8_t* rgba_bottom_up, int w, int h);   // frame.bmp for the web remote
     bool preview_wanted();
 

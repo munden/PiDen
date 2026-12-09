@@ -69,6 +69,7 @@ static struct {
     NetSettings set;                /* settings being edited (create) or shown (lobby) */
     int      createMax;
     int      lobbyRow;
+    int      prevHost;
     uint64_t lastList, openedAt, lastSettingsTx;
     uint32_t seenLobbySerial, seenListSerial;
     int      wasOnline;
@@ -356,6 +357,13 @@ static void tickScreens(uint32_t edges)
                 U.set.length = U.set.length; sendSettings();
             }
         }
+        if (lob->valid && U.state == UI_LOBBY) {
+            if (U.prevHost >= 0 && U.prevHost != lob->hostSlot && lob->hostSlot == lob->yourSlot) {
+                toast(0, "The host left. You are the host now.");
+                sendSettings();
+            }
+            U.prevHost = lob->hostSlot;
+        } else U.prevHost = -1;
         if (!lob->valid && U.state == UI_LOBBY) {
             U.state = UI_LIST; U.ready = 0; netSendList(); U.lastList = now;
             toast(1, "The game was closed.");
@@ -365,6 +373,10 @@ static void tickScreens(uint32_t edges)
     switch (U.state) {
     case UI_LIST:
         li = netLobbies(&n);
+        if (getenv("GE_NET_TEST_FLOOD")) {   /* test hook: hammer the server so it kicks us (flood-limit screen) */
+            static int flooded;
+            if (!flooded) { int k; flooded = 1; for (k = 0; k < 400; k++) netSendList(); }
+        }
         if (now - U.lastList > 3000000) { netSendList(); U.lastList = now; }
         if (n > 0) {
             if (edges & BTN_DOWN) U.sel = (U.sel + 1) % n;
@@ -542,10 +554,12 @@ static void build(void)
         break; }
     case UI_ERROR: {
         const char *head = U.errKind == NETE_VERSION ? "Version mismatch" : U.errKind == NETE_FLOOD ? "Kicked by the server" :
-                           U.errKind == NETE_FULL ? "Server full" : "Connection lost";
+                           U.errKind == NETE_FULL ? "Server full" :
+                           U.errKind == NETE_UNREACHABLE ? "Cannot reach the server" : "Connection lost";
         g = drawTextC(g, W / 2, H / 2 - 40, head, COL_BAD);
         g = drawTextC(g, W / 2, H / 2 - 16, U.errText, COL_TEXT);
         if (U.errKind == NETE_VERSION) g = drawTextC(g, W / 2, H / 2 + 4, "Update both games to the same release.", COL_DIM);
+        else if (U.errKind == NETE_FLOOD) g = drawTextC(g, W / 2, H / 2 + 4, "Wait a moment and try again.", COL_DIM);
         else g = drawTextC(g, W / 2, H / 2 + 4, "Check the network and the server address above.", COL_DIM);
         foot = "A  RETRY      B  BACK";
         break; }
@@ -624,8 +638,8 @@ static void build(void)
             if (amHost && i == U.lobbyRow) { char w2[80]; snprintf(w2, sizeof w2, "< %s >", v); g = drawTextR(g, W - 20, y, w2, c); }
             else g = drawTextR(g, W - 20, y, v, c);
         }
-        if (amHost) foot = (others > 0 && readyCount == others) ? "START  BEGIN    UP/DOWN LEFT/RIGHT  SETTINGS    B LEAVE"
-                                                                : "WAITING FOR PLAYERS TO BE READY    LEFT/RIGHT  SETTINGS    B LEAVE";
+        if (amHost) foot = (others > 0 && readyCount == others) ? "START  BEGIN   DPAD  SETTINGS   B LEAVE"
+                                                                : "WAITING FOR READY   DPAD  SETTINGS   B LEAVE";
         else foot = U.ready ? "A  NOT READY      B  LEAVE" : "A  READY      B  LEAVE";
         break; }
     case UI_STARTING:
