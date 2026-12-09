@@ -259,8 +259,11 @@ TexDims tile_dims(const Tile& T) {
 }
 
 // Decodes the tile into a power-of-two image. Returns the GL format (0 5551, 1 LA, 2 RGBA8) and the data.
+// With the palette lookup on, a 4 or 8 bit texture is colour-indexed whatever its tile says (Rare declares them RGBA).
+inline int eff_fmt(const Tile& T, int tlut) { return (T.fmt == 0 && T.siz < 2 && tlut >= 2) ? 2 : T.fmt; }
+
 int decode_tile(const Tile& T, int w, int h, int pw, int ph, int tlut, std::vector<uint8_t>& out) {
-    const int fmt = T.fmt, siz = T.siz;
+    const int fmt = eff_fmt(T, tlut), siz = T.siz;
     const uint32_t base = (uint32_t)T.tmem * 8;
     const uint32_t stride = (uint32_t)(T.line ? T.line : 1) * 8;
     auto row_addr = [&](int y, uint32_t xbytes) { uint32_t a = base + (uint32_t)y * stride + xbytes; return (y & 1) ? (a ^ 4) : a; };
@@ -353,20 +356,23 @@ ResolvedTex resolve_tile(int ti) {
     uint32_t start = (uint32_t)T.tmem * 8;
     uint32_t total = stride * (uint32_t)d.h;
     bool rgba32 = (T.fmt == 0 && T.siz == 3);
+    const int efmt = eff_fmt(T, tlut);
     if (start + total > 4096) total = start < 4096 ? 4096 - start : 0;
     uint64_t h = 0x1234567;
     h = hash_bytes(S.tmem + start, total, h);
     if (rgba32) h = hash_bytes(S.tmem + ((start + 0x800) & 0xFFF), std::min<uint32_t>(total, 2048), h);
-    if (T.fmt == 2) {
+    if (efmt == 2) {
         if (T.siz == 0) h = hash_bytes((const uint8_t*)&S.pal[T.pal * 16], 32, h);
         else h = hash_bytes((const uint8_t*)S.pal, 512, h);
     }
-    h = mix(h, (uint64_t)T.fmt | (T.siz << 3) | ((uint64_t)d.w << 8) | ((uint64_t)d.h << 20) | ((uint64_t)tlut << 32) |
+    h = mix(h, (uint64_t)efmt | (T.siz << 3) | ((uint64_t)d.w << 8) | ((uint64_t)d.h << 20) | ((uint64_t)tlut << 32) |
                 ((uint64_t)T.line << 36) | ((uint64_t)T.pal << 48) | ((uint64_t)start << 52));
     auto it = g_texcache.find(h);
     if (it == g_texcache.end()) {
         std::vector<uint8_t> buf;
         int glfmt = decode_tile(T, d.w, d.h, pw, ph, tlut, buf);
+        if (g_trace) std::fprintf(stderr, "[tex] new fmt=%d siz=%d %dx%d (pot %dx%d) line=%d tmem=0x%x tlut=%d cms=%d cmt=%d masks=%d maskt=%d sized=%d uls=%d lrs=%d\n",
+            T.fmt, T.siz, d.w, d.h, pw, ph, T.line, T.tmem, tlut, T.cms, T.cmt, T.masks, T.maskt, T.sized, T.uls, T.lrs);
         TexEntry e;
         e.id = gfx::tex_create(pw, ph, glfmt, buf.data());
         e.bytes = (uint32_t)buf.size();
@@ -824,7 +830,7 @@ void do_load_tlut(const Tile& T, int tile, uint32_t w0, uint32_t w1) {
     TT.uls = (w0 >> 12) & 0xFFF; TT.ult = w0 & 0xFFF; TT.lrs = (w1 >> 12) & 0xFFF; TT.lrt = w1 & 0xFFF;
     uint32_t count = ((TT.lrs >> 2) - (TT.uls >> 2)) + 1;
     uint32_t src = S.timg_addr + (TT.uls >> 2) * 2;
-    int base = (int)T.tmem - 256;
+    int base = ((int)T.tmem - 256) * 4;
     for (uint32_t k = 0; k < count; k++) {
         int idx = base + (int)k;
         if (idx >= 0 && idx < 512) S.pal[idx] = R16(src + k * 2);

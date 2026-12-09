@@ -483,7 +483,7 @@ def _copy_limited(src, dst, limit):
         dst.write(chunk)
 
 
-def unpack_zip(path, td):
+def unpack_zip(path, tmpdir):
     import zipfile
     try:
         with zipfile.ZipFile(path) as zf:

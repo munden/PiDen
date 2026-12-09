@@ -139,10 +139,11 @@ class Handler(BaseHTTPRequestHandler):
     def parse_request(self):
         self.body_left = 0
         self.body_length = None
-        if len(self.raw_requestline) > 8192:
-            self.send_error(414)
-            return False
         if not super().parse_request():
+            return False
+        if len(self.raw_requestline) > 8192:
+            self.close_connection = True
+            self.send_error(414)
             return False
         if sum(len(k) + len(v) + 4 for k, v in self.headers.items()) > MAX_HEADER_BYTES:
             self.close_connection = True

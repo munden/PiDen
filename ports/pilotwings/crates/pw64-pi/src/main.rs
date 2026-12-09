@@ -251,6 +251,7 @@ fn main() {
     let mut preview: Vec<u8> = Vec::new();
     let (mut presented, mut t_gl_ns, mut last_stat) = (0u64, 0u64, Instant::now());
     let mut exit_code = 0;
+    let mut cpu_prev: Vec<(String, f64)> = Vec::new();
     let max_frames: u64 = env(&["PW64_EXIT_AFTER_FRAMES"]).and_then(|v| v.parse().ok()).unwrap_or(0);
     loop {
         // events
@@ -359,6 +360,16 @@ fn main() {
                 r.texture_bytes() / 1024,
                 rss_mb()
             );
+            let cpu = thread_cpu();
+            let line: Vec<String> = cpu
+                .iter()
+                .map(|(n, t)| {
+                    let prev = cpu_prev.iter().find(|(pn, _)| pn == n).map_or(0.0, |p| p.1);
+                    format!("{n} {:.0}%", (t - prev) / dt * 100.0)
+                })
+                .collect();
+            eprintln!("[stats] cpu: {}", line.join(", "));
+            cpu_prev = cpu;
             presented = 0;
             t_gl_ns = 0;
             last_stat = Instant::now();
@@ -375,6 +386,25 @@ fn main() {
     }
     bridge::shutdown();
     std::process::exit(exit_code);
+}
+
+/// CPU seconds (user + system) used so far by threads, grouped by thread name (`/proc/self/task/*`).
+fn thread_cpu() -> Vec<(String, f64)> {
+    let tck = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    let mut out: Vec<(String, f64)> = Vec::new();
+    let Ok(rd) = std::fs::read_dir("/proc/self/task") else { return out };
+    for e in rd.flatten() {
+        let Ok(st) = std::fs::read_to_string(e.path().join("stat")) else { continue };
+        let (Some(a), Some(b)) = (st.find('('), st.rfind(')')) else { continue };
+        let name = st[a + 1..b].trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').to_string();
+        let f: Vec<&str> = st[b + 2..].split_whitespace().collect();
+        let t = (f.get(11).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) + f.get(12).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0)) / tck;
+        match out.iter_mut().find(|(n, _)| *n == name) {
+            Some(o) => o.1 += t,
+            None => out.push((name, t)),
+        }
+    }
+    out
 }
 
 fn rss_mb() -> u64 {

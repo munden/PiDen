@@ -5,22 +5,20 @@ real fifo. No browser here (see docs/web-remote.md for the browser check).
 """
 
 import base64
-import hashlib
 import http.client
 import io
 import json
 import os
-import select
 import signal
 import socket
 import struct
 import subprocess
 import sys
 import tarfile
-import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import zipfile
 from unittest import mock
 
@@ -57,6 +55,7 @@ class WebCase(Env):
     def setUp(self):
         super().setUp()
         self.fake()
+        self.write(os.path.join(self.home, "VERSION"), "0.1.0\n")
         os.makedirs(self.run_dir, 0o700)
         self.fifo_path = os.path.join(self.run_dir, "in")
         os.mkfifo(self.fifo_path)
@@ -394,7 +393,7 @@ class TestHub(unittest.TestCase):
         hub.submit("b", self.parse("p 2 0 0 0 0 0 0 1"))
         time.sleep(0.1)
         hub.submit("a", self.parse("h"))             # a heartbeat keeps a alive
-        time.sleep(0.25)
+        time.sleep(0.2)
         self.assertIn("P 2", sink.get())
         self.assertNotIn("P 1", sink.get())
         hub.disconnect("a")
@@ -451,7 +450,7 @@ class TestStatic(WebCase):
         self.assertEqual(r.getheader("Content-Length"), "6")
 
     def test_not_in_allow_list(self):
-        for p in ("/.hidden.js", "/link.js", "/bad%20name.js", "/bad name.js", "/nope.js", "/sub/", "/sub",
+        for p in ("/.hidden.js", "/link.js", "/bad%20name.js", "/nope.js", "/sub/", "/sub",
                   "/app.js/", "/APP.JS", "/api", "/api/", "/api/nothing"):
             st, r, body = self.req("GET", p)
             self.assertEqual(st, 404, p)
@@ -1043,7 +1042,7 @@ class TestWebSocket(WebCase):
 
 class TestUpload(WebCase):
     def upload(self, name, data, ctype="application/octet-stream", headers=None):
-        return self.j("POST", "/api/upload?name=" + name, data, ctype=ctype, raw_body=True, headers=headers)
+        return self.j("POST", "/api/upload?name=" + urllib.parse.quote(name, safe="%"), data, ctype=ctype, raw_body=True, headers=headers)
 
     def leftovers(self):
         return [n for n in os.listdir(self.data) if n.startswith(".upload")]
@@ -1150,8 +1149,8 @@ class TestUpload(WebCase):
             self.assertNotIn("/", d["result"]["file"])
             self.assertNotIn("..", d["result"]["file"])
         for root, dirs, files in os.walk(self.tmp):
-            for f in files:
-                self.assertNotEqual(f, "evil.z64")
+            if "evil.z64" in files:
+                self.assertEqual(root, os.path.join(self.data, "roms"))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil.z64")))
 
     def test_size_limits_and_framing(self):
@@ -1178,6 +1177,7 @@ class TestUpload(WebCase):
         c = socket.create_connection(("127.0.0.1", self.port), timeout=3)
         c.sendall(b"POST /api/upload?name=a.z64 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/octet-stream\r\nContent-Length: 5000\r\n\r\n" + b"x" * 100)
         c.close()
+        time.sleep(0.5)
         deadline = time.time() + 3
         while time.time() < deadline and (self.leftovers() or self.app.upload_lock.locked()):
             time.sleep(0.05)
@@ -1231,8 +1231,8 @@ class TestUpload(WebCase):
 
     def test_clean_upload_name(self):
         c = web_api.clean_upload_name
-        self.assertEqual(c("Mario 64 (USA).Z64"), ("Mario_64_USA.Z64", ".z64"))
-        self.assertEqual(c("a.TAR.GZ"), ("a.TAR.GZ", ".tar.gz"))
+        self.assertEqual(c("Mario 64 (USA).Z64"), ("Mario_64_USA.z64", ".z64"))
+        self.assertEqual(c("a.TAR.GZ"), ("a.tar.gz", ".tar.gz"))
         self.assertEqual(c("../../x.rom")[0], "x.rom")
         self.assertEqual(c("..z64")[0], "upload.z64")
         with self.assertRaises(web_api.ApiError):

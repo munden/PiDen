@@ -610,6 +610,65 @@ static void test_pads(void) {
 static void test_pads(void) { printf("-- pads: skipped (SDL < 2.0.14 has no virtual joysticks)\n"); }
 #endif
 
+
+/* Extension used by the GoldenEye port: raw pad state, analog triggers, game default bindings, keyboard off. */
+static void test_extension(void) {
+    char path[220], gpath[220];
+    pdb_pad p;
+    begin("extension: raw state, triggers, game defaults, keyboard switch");
+    snprintf(g_run, sizeof g_run, "%s/run_ext", g_tmp);
+    mkdir(g_run, 0700);
+    setenv("PIDEN_RUN", g_run, 1);
+    snprintf(gpath, sizeof gpath, "%s/game_defaults.ini", g_tmp);
+    write_file(gpath, "[default]\nz = pad:righttrigger\nr = pad:lefttrigger\ncleft = pad:leftshoulder\ncright =\nb = pad:x\n");
+    snprintf(g_bind, sizeof g_bind, "%s/bind_ext.ini", g_tmp);
+    write_file(g_bind, "[default]\nb = pad:y\n[testgame]\nstart = pad:back\n");
+    setenv("PIDEN_GAME_BINDINGS", gpath, 1);
+    setenv("PIDEN_BINDINGS", g_bind, 1);
+    CHECK_EQ(pdb_init("testgame"), 0);
+    snprintf(path, sizeof path, "%s/in", g_run);
+    int fd = open(path, O_RDWR | O_NONBLOCK);
+    CHECK(fd >= 0);
+    pdb_use_keyboard(false);
+    key(SDL_SCANCODE_X, true);
+    p = rd(0); CHECK_EQ(p.buttons, 0); CHECK(!p.connected);
+    key(SDL_SCANCODE_X, false);
+    pdb_use_keyboard(true);
+    key(SDL_SCANCODE_X, true);
+    CHECK_EQ(rd(0).buttons, PDB_A);
+    key(SDL_SCANCODE_X, false);
+    CHECK_EQ(rd(0).buttons, 0);
+    pdb_use_keyboard(false);
+    /* right trigger fires Z under the game defaults; the raw trigger value and HELD bits come through */
+    send_line(fd, "p 0 0 0 0 0 0 1 0\n");
+    pdb_poll();
+    p = rd(0); CHECK_EQ(p.buttons, PDB_Z); CHECK_EQ(p.rt, 255); CHECK_EQ(p.lt, 0); CHECK_EQ(p.held, 0); CHECK(p.connected);
+    send_line(fd, "p 0 0 0 0 0 0.5 0 0\n");
+    pdb_poll();
+    p = rd(0); CHECK_EQ(p.buttons, PDB_R); CHECK_EQ(p.lt, 128); CHECK_EQ(p.rt, 0);
+    /* LB is C-left in the game defaults; Y is B through the owner's override (X was the game default), BACK is Start */
+    send_line(fd, "p 0 0 0 0 0 0 0 16\n");
+    pdb_poll();
+    p = rd(0); CHECK_EQ(p.buttons, PDB_CLEFT); CHECK_EQ(p.held, 16);
+    send_line(fd, "p 0 0 0 0 0 0 0 8\n");
+    pdb_poll();
+    p = rd(0); CHECK_EQ(p.buttons, PDB_B); CHECK_EQ(p.held, 8);
+    send_line(fd, "p 0 0 0 0 0 0 0 4\n");
+    pdb_poll();
+    p = rd(0); CHECK_EQ(p.buttons, 0); CHECK_EQ(p.held, 4);          /* X no longer does anything */
+    send_line(fd, "p 0 0 0 0 0 0 0 64\n");
+    pdb_poll();
+    p = rd(0); CHECK_EQ(p.buttons, PDB_START); CHECK_EQ(p.held, 64);
+    /* the right stick as C-right is unbound by the game defaults but the raw stick is still there */
+    send_line(fd, "p 0 0 0 1 0 0 0 0\n");
+    pdb_poll();
+    p = rd(0); CHECK_EQ(p.buttons, 0); CHECK_EQ(p.ext_x, 80);
+    close(fd);
+    pdb_shutdown();
+    unsetenv("PIDEN_GAME_BINDINGS");
+    unsetenv("PIDEN_RUN");
+}
+
 int main(int argc, char **argv) {
     setenv("SDL_VIDEODRIVER", "dummy", 1);
     setenv("SDL_AUDIODRIVER", "dummy", 1);
@@ -626,6 +685,7 @@ int main(int argc, char **argv) {
     test_bindings_file();
     test_remote();
     test_pads();
+    test_extension();
 
     SDL_Quit();
     { char cmd[200]; snprintf(cmd, sizeof cmd, "rm -rf %s", g_tmp); if (system(cmd) != 0) { } }

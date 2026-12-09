@@ -51,6 +51,14 @@ typedef struct pdb_pad {
     /* Extension: the physical right stick, -80..80 (+y up), dead zone applied, regardless of bindings.
      * For ports that want an analog camera. See pdb_free_right_stick(). */
     int8_t   ext_x, ext_y;
+    /* Extension (appended; older callers ignore it): the physical pad, regardless of bindings. `held` uses the
+     * remote channel's HELD bits (A=1 B=2 X=4 Y=8 LB=16 RB=32 BACK=64 START=128 UP=256 DOWN=512 LEFT=1024
+     * RIGHT=2048 LSTICK=4096 RSTICK=8192 GUIDE=16384) for the real pad and the web remote's virtual pad of this
+     * player (not the keyboard); `lt`/`rt` are the analog triggers 0..255 (the larger of the sources). For ports
+     * with actions an N64 pad does not have (weapon cycling, an options overlay). Not latched: a press shorter
+     * than a frame can be missed here. */
+    uint16_t held;
+    uint8_t  lt, rt;
 } pdb_pad;
 
 /* ---- life cycle ---------------------------------------------------------------------------------------- */
@@ -86,8 +94,16 @@ int  pdb_num_players(void);
  * a port with an analog camera on ext_x/ext_y does not also press the C buttons. Default off. */
 void pdb_free_right_stick(bool on);
 
+/* The keyboard (merged into player 0 through the `key.*` bindings) is on by default. A port with its own
+ * keyboard and mouse scheme (GoldenEye) turns it off and uses the bridge for pads and the web remote only. */
+void pdb_use_keyboard(bool on);
+
 /* Read the bindings file again ($PIDEN_BINDINGS). Returns the number of lines that were ignored. */
 int  pdb_reload_bindings(void);
+
+/* Bindings a game wants as ITS defaults: if $PIDEN_GAME_BINDINGS names a file, its [default] section (same
+ * syntax as bindings.ini) is applied on top of the built-in defaults and below $PIDEN_BINDINGS, so the owner's
+ * `[default]` and `[<game id>]` overrides still win. games/<id>/run.sh sets it. Unset: no change. */
 
 /* The built-in default bindings as ini text ([default] section, one `action = sources` per line, in the order of
  * DEFAULTS in piden/bindings.py). $PIDEN_BINDINGS only holds overrides of these. */

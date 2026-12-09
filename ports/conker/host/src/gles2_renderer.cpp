@@ -37,6 +37,7 @@ namespace {
             else if (fh * 4 > fw * 3) fh = fw * 3 / 4;
             fw &= ~1; fh &= ~1;
             if (!gfx::init(win, fw, fh, dw, dh, piden::opts.nearest)) return;
+            { const char* v = std::getenv("CONKER_VSYNC"); SDL_GL_SetSwapInterval(v && v[0] == '0' ? 0 : 1); }
             f3d::Config c;
             c.frame_w = fw; c.frame_h = fh;
             f3d::init(rdram, c);

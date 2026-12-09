@@ -153,7 +153,7 @@ quit
 
 run kill 1280x720 '
 wait 700
-sh mkdir -p $T/kill/cfg && touch $T/kill/cfg/fake-run-ignore-term
+sh mkdir -p $T/cfg && touch $T/cfg/fake-run-ignore-term
 sh $TOP/watch.sh $PIDEN_RUN $T/usr1k USR1 &
 fifo launch sm64
 waitfile $T/usr1k sent 20000
@@ -165,7 +165,7 @@ pgrep -f "sleep 60" >/dev/null && fail "kill: a fake game process survived"
 # ---- 4. game that fails fast shows the log tail ------------------------------------------------------
 run failfast 1280x720 '
 wait 700
-sh mkdir -p $T/failfast/cfg && touch $T/failfast/cfg/fake-run-fail
+sh mkdir -p $T/cfg && touch $T/cfg/fake-run-fail
 pad a
 wait 400
 pad a

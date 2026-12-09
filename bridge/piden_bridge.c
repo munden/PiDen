@@ -267,7 +267,7 @@ static struct {
     bool rpad_on[PDB_MAX_PLAYERS];
     Snap rpad[PDB_MAX_PLAYERS];
     uint16_t latch[PDB_MAX_PLAYERS], evprev[PDB_MAX_PLAYERS], prev_out[PDB_MAX_PLAYERS], redo[PDB_MAX_PLAYERS];
-    bool free_rs;
+    bool free_rs, no_kbd;
     /* remote */
     int rfd;
     char dir[200], info_path[256], frame_path[256], tmp_path[256];
@@ -398,7 +398,7 @@ static bool eval_player(int p, uint16_t *buttons, float *sx, float *sy, float *r
         stick_pad(&G.rpad[p], &vx, &vy); merge_vec(&x, &y, vx, vy);
         merge_vec(&qx, &qy, G.rpad[p].ax[SDL_CONTROLLER_AXIS_RIGHTX], -G.rpad[p].ax[SDL_CONTROLLER_AXIS_RIGHTY]);
     }
-    if (p == 0) {
+    if (p == 0 && !G.no_kbd) {
         float vx, vy;
         conn = true;
         m |= buttons_keys();
@@ -555,6 +555,25 @@ static const struct { unsigned bit; int btn; } k_held[] = {
     { 4096, SDL_CONTROLLER_BUTTON_LEFTSTICK }, { 8192, SDL_CONTROLLER_BUTTON_RIGHTSTICK },
     { 16384, SDL_CONTROLLER_BUTTON_GUIDE },
 };
+
+/* the physical state of one player's pad (real and virtual): HELD bits and the triggers, 0..255 */
+static void raw_player(int p, uint16_t *held, uint8_t *lt, uint8_t *rt) {
+    Snap s;
+    const Snap *src[2] = { NULL, NULL };
+    uint16_t h = 0;
+    float l = 0, r = 0;
+    if (snap_slot(p, &s)) src[0] = &s;
+    if (G.rpad_on[p]) src[1] = &G.rpad[p];
+    for (int k = 0; k < 2; k++) {
+        if (!src[k]) continue;
+        for (size_t i = 0; i < sizeof k_held / sizeof k_held[0]; i++) if (src[k]->btn[k_held[i].btn]) h |= (uint16_t)k_held[i].bit;
+        if (src[k]->ax[SDL_CONTROLLER_AXIS_TRIGGERLEFT] > l) l = src[k]->ax[SDL_CONTROLLER_AXIS_TRIGGERLEFT];
+        if (src[k]->ax[SDL_CONTROLLER_AXIS_TRIGGERRIGHT] > r) r = src[k]->ax[SDL_CONTROLLER_AXIS_TRIGGERRIGHT];
+    }
+    *held = h;
+    *lt = (uint8_t)lroundf(clampf(l, 0, 1) * 255.0f);
+    *rt = (uint8_t)lroundf(clampf(r, 0, 1) * 255.0f);
+}
 
 static void remote_line(char *ln) {
     int n = 0;
@@ -815,6 +834,7 @@ void pdb_read(int player, pdb_pad *out) {
     int8_t a, b, c, d;
     pdb_stick_shape(sx, sy, dz, &a, &b);
     pdb_stick_shape(rx, ry, dz, &c, &d);
+    raw_player(player, &out->held, &out->lt, &out->rt);
     unlock_all();
     out->buttons = shown;
     out->stick_x = a; out->stick_y = b;
@@ -831,6 +851,7 @@ int pdb_num_players(void) {
 }
 
 void pdb_free_right_stick(bool on) { G.free_rs = on; }
+void pdb_use_keyboard(bool on) { G.no_kbd = !on; }
 
 void pdb_rumble(int player, float strength, int ms) {
     if (!G.inited || player < 0 || player >= PDB_MAX_PLAYERS) return;
@@ -860,6 +881,11 @@ static int load_bindings(void) {
     memset(&B, 0, sizeof B);
     B.deadzone = 12;
     parse_ini(k_defaults, "default");
+    const char *gpath = getenv("PIDEN_GAME_BINDINGS");
+    if (gpath && *gpath) {
+        char *gtext = read_file(gpath);
+        if (gtext) { bad += parse_ini(gtext, "default"); free(gtext); }
+    }
     const char *path = getenv("PIDEN_BINDINGS");
     if (path && *path) {
         char *text = read_file(path);
