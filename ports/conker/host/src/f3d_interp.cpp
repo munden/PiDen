@@ -530,6 +530,7 @@ void build_ctx(bool is_rect, bool rect_tex) {
 
 void flush() {
     if (!g_have_batch || g_idx.empty()) { g_pool.clear(); g_idx.clear(); g_have_batch = false; g_epoch++; return; }
+    if (g_dump) std::fprintf(stderr, "[draw] rt %d cyc %d tex %d fog %d blend %d atest %d zt %d zw %d decal %d cull %d vp %d,%d,%d,%d sc %d,%d,%d,%d tris %d verts %d cc %d%d%d%d/%d%d%d%d\n", g_batch_ctx.rt, g_batch_ctx.pipe.cycles, g_batch_ctx.pipe.tex, g_batch_ctx.pipe.fog, g_batch_ctx.pipe.blend, g_batch_ctx.pipe.atest, g_batch_ctx.depth_test, g_batch_ctx.depth_write, g_batch_ctx.decal, g_batch_ctx.cull, g_batch_ctx.vp[0], g_batch_ctx.vp[1], g_batch_ctx.vp[2], g_batch_ctx.vp[3], g_batch_ctx.sc[0], g_batch_ctx.sc[1], g_batch_ctx.sc[2], g_batch_ctx.sc[3], (int)g_idx.size() / 3, (int)g_pool.size(), g_batch_ctx.pipe.cc[0][0][0], g_batch_ctx.pipe.cc[0][0][1], g_batch_ctx.pipe.cc[0][0][2], g_batch_ctx.pipe.cc[0][0][3], g_batch_ctx.pipe.cc[1][0][0], g_batch_ctx.pipe.cc[1][0][1], g_batch_ctx.pipe.cc[1][0][2], g_batch_ctx.pipe.cc[1][0][3]);
     gfx::draw(g_batch_ctx, g_pool.data(), (int)g_pool.size(), g_idx.data(), (int)g_idx.size());
     g_stats.draws++;
     g_stats.tris += (uint32_t)g_idx.size() / 3;

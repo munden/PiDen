@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 Game *g_games;
 int g_ngames;
@@ -25,6 +26,29 @@ void games_free_textures(void) {
         g_games[i].cover = NULL;
         g_games[i].cover_tried = 0;
     }
+}
+
+/* `games` does not list the optional display order, so ask `game ID` once per id and remember it. */
+#define ORDER_NONE 1000000
+static struct { char id[48]; int order; } ocache[64];
+static int nocache;
+
+static int game_order(const char *id) {
+    for (int i = 0; i < nocache; i++) if (!strcmp(ocache[i].id, id)) return ocache[i].order;
+    Tsv t;
+    char err[200];
+    if (ctl(&t, err, sizeof err, "game", id, NULL) != 0) { tsv_free(&t); return ORDER_NONE; }
+    int ord = ORDER_NONE;
+    for (int i = 0; i < t.n; i++)
+        if (!strcmp(rf(&t.r[i], 0), "order") && *rf(&t.r[i], 1)) ord = atoi(rf(&t.r[i], 1));
+    tsv_free(&t);
+    if (nocache < 64) { SCPY(ocache[nocache].id, id); ocache[nocache].order = ord; nocache++; }
+    return ord;
+}
+
+static int game_cmp(const Game *a, const Game *b) {
+    if (a->order != b->order) return a->order < b->order ? -1 : 1;
+    return strcasecmp(a->name, b->name);
 }
 
 int games_reload(void) {
@@ -60,6 +84,18 @@ int games_reload(void) {
         g_ngames++;
     }
     tsv_free(&t);
+    int any = 0;
+    for (int i = 0; i < g_ngames; i++) {
+        g_games[i].order = game_order(g_games[i].id);
+        if (g_games[i].order != ORDER_NONE) any = 1;
+    }
+    if (any) /* insertion sort: stable and tiny; without any `order` the given order is kept */
+        for (int i = 1; i < g_ngames; i++) {
+            Game k = g_games[i];
+            int j = i - 1;
+            while (j >= 0 && game_cmp(&g_games[j], &k) > 0) { g_games[j + 1] = g_games[j]; j--; }
+            g_games[j + 1] = k;
+        }
     return 0;
 }
 
@@ -112,7 +148,42 @@ int draw_badge(int x, int y, int status, int font, int align) {
 }
 
 /* ------------------------------------------------------------------ home */
-typedef struct { int sel; float pos; } Home;
+typedef struct { int sel; float pos; int inited; } Home;
+static char last_id[48]; /* last selected game, kept across launches ("" = on the Settings tile) */
+static char g_web_url[160], g_web_ip[64];
+static int g_web_known;
+
+/* Address of the web remote, or "". Refreshed when the IP changes (one quick pidenctl call). */
+const char *web_url(void) {
+    if (!g_web_known || strcmp(g_web_ip, g_net.ip) != 0) {
+        char err[100], u[200];
+        g_web_known = 1;
+        SCPY(g_web_ip, g_net.ip);
+        g_web_url[0] = 0;
+        if (ctl_text(u, sizeof u, err, sizeof err, "web", "url", NULL) == 0) SCPY(g_web_url, u);
+    }
+    return g_web_url;
+}
+
+static void home_remember(Home *h) {
+    if (h->sel < g_ngames) SCPY(last_id, g_games[h->sel].id); else last_id[0] = 0;
+}
+
+static int home_find(const char *id) {
+    for (int i = 0; i < g_ngames; i++) if (!strcmp(g_games[i].id, id)) return i;
+    return -1;
+}
+
+/* First start: the last selected game if still there, else the first READY game, else the first one. */
+static void home_pick(Home *h) {
+    int i = last_id[0] ? home_find(last_id) : -1;
+    if (i < 0) for (int k = 0; k < g_ngames; k++) if (g_games[k].status == ST_READY) { i = k; break; }
+    if (i < 0) i = 0;
+    h->sel = i;
+    h->pos = (float)i;
+    h->inited = 1;
+    home_remember(h);
+}
 
 static int home_count(void) { return g_ngames + 1; }
 
@@ -137,6 +208,7 @@ static void draw_settings_icon(int x, int y, int s) {
 static void home_draw(Screen *s) {
     Home *h = s->priv;
     int n = home_count();
+    if (!h->inited && g_ngames > 0) home_pick(h);
     if (g_ngames == 0 && g_games_err[0]) {
         int w = 900, x = (UI_W - w) / 2;
         int th = gfx_wrap_h(F_BODY, g_games_err, w - 80);
@@ -216,21 +288,26 @@ static int home_press(Screen *s, int btn, int sym) {
         return 1;
     }
     switch (btn) {
-    case B_LEFT: case B_LB: if (h->sel > 0) h->sel--; return 1;
-    case B_RIGHT: case B_RB: if (h->sel < n - 1) h->sel++; return 1;
+    case B_LEFT: case B_LB: if (h->sel > 0) h->sel--; home_remember(h); return 1;
+    case B_RIGHT: case B_RB: if (h->sel < n - 1) h->sel++; home_remember(h); return 1;
     case B_A:
         if (h->sel < g_ngames) gamepage_open(h->sel);
         else screen_push(settings_new());
         return 1;
     case B_X: reload_all(); toast("Game list refreshed"); return 1;
-    case B_Y: h->sel = n - 1; return 1;
+    case B_Y: h->sel = n - 1; home_remember(h); return 1;
     default: return btn == B_B || btn == B_UP || btn == B_DOWN;
     }
 }
 
 void home_reload(Screen *s) {
     Home *h = s->priv;
-    if (h->sel > g_ngames) h->sel = g_ngames;
+    if (!h->inited) { if (g_ngames > 0) home_pick(h); else if (h->sel > g_ngames) h->sel = g_ngames; return; }
+    if (last_id[0]) {
+        int i = home_find(last_id);
+        if (i < 0) { home_pick(h); return; }
+        h->sel = i;
+    } else h->sel = g_ngames; /* Settings tile stays selected */
 }
 
 static void home_resume(Screen *s) { (void)s; ui_dirty(); }
@@ -262,10 +339,15 @@ typedef struct {
 
 static void gp_destroy(Screen *s) { free(s->priv); }
 
+static int gp_status_str(const char *s) {
+    return !strcmp(s, "ready") ? ST_READY : !strcmp(s, "need-rom") ? ST_NEED_ROM : !strcmp(s, "need-build") ? ST_NEED_BUILD : ST_UNSUPPORTED;
+}
+
 static int gp_load(GP *gp) {
     Tsv t;
     char err[300];
     memset(&gp->gi, 0, sizeof gp->gi);
+    gp->url[0] = 0;
     if (ctl(&t, err, sizeof err, "game", gp->id, NULL) != 0) { tsv_free(&t); toast("Cannot read the game: %s", err); return -1; }
     GInfo *g = &gp->gi;
     for (int i = 0; i < t.n; i++) {
@@ -285,6 +367,7 @@ static int gp_load(GP *gp) {
         else if (!strcmp(k, "year")) SCPY(g->year, v);
     }
     tsv_free(&t);
+    if (gp_status_str(g->status) != ST_READY) SCPY(gp->url, web_url());
     return 0;
 }
 
@@ -299,31 +382,31 @@ static const char *panel_heading(int st) {
     return st == ST_NEED_ROM ? "This game needs your ROM" : st == ST_NEED_BUILD ? "This game needs to be built" : "Not available";
 }
 
-static void panel_text(const GP *gp, char *out, size_t n) {
-    int st = gp_status(gp);
-    char roms[600];
-    snprintf(roms, sizeof roms, "%s/roms", g_data);
-    out[0] = 0;
-    if (gp->gi.detail[0]) scat(out, n, gp->gi.detail);
-    if (st == ST_NEED_ROM) {
-        scat(out, n, "\n\nHow to add it: ");
-        if (gp->url[0]) {
-            scat(out, n, "open ");
-            scat(out, n, gp->url);
-            scat(out, n, " on a phone or PC on this network and upload the ROM file there. ");
-        } else {
-            scat(out, n, "connect to Wi-Fi, open the address shown under Settings > Remote control on a phone or PC and upload the ROM file there. ");
-        }
-        scat(out, n, "Or copy the ROM file into the roms folder: ");
-        scat(out, n, roms);
-    } else if (st == ST_NEED_BUILD) {
-        if (can_build_here(gp)) scat(out, n, "\n\nChoose Build now to build it on this device. It uses your ROM and can take a long time.");
-        else {
-            scat(out, n, "\n\nThis game is built on a PC with tools/pc-build.sh. Upload the resulting .tar.gz package");
-            if (gp->url[0]) { scat(out, n, " at "); scat(out, n, gp->url); }
-            scat(out, n, " or install it with pidenctl install.");
-        }
+/* Panel body for a game that is not ready: the `detail` once, then one line on how to supply what is
+   missing, with the web address in amber. Returns the height; draws only when draw != 0. */
+static int panel_body(const GP *gp, int st, int x, int y, int w, int draw) {
+    const char *tx[3];
+    Col cl[3];
+    int n = 0;
+    int h = 0;
+    if (gp->gi.detail[0]) {
+        if (draw) gfx_wrap(F_BODY, gp->gi.detail, x, y, w, C_TEXT);
+        h += gfx_wrap_h(F_BODY, gp->gi.detail, w);
     }
+    if (st == ST_NEED_ROM) {
+        if (gp->url[0]) { tx[0] = "Open "; tx[1] = gp->url; tx[2] = " on a phone or PC and upload your ROM."; n = 3; }
+        else { tx[0] = "Connect to Wi-Fi first, then upload your ROM from a phone or PC."; n = 1; }
+    } else if (st == ST_NEED_BUILD) {
+        if (can_build_here(gp)) { tx[0] = "Choose Build now below. It uses your ROM."; n = 1; }
+        else if (gp->url[0]) { tx[0] = "Then open "; tx[1] = gp->url; tx[2] = " on a phone or PC and upload the package."; n = 3; }
+        else { tx[0] = "Connect to Wi-Fi first, then upload the package from a phone or PC."; n = 1; }
+    }
+    cl[0] = C_DIM; cl[1] = C_ACCENT; cl[2] = C_DIM;
+    if (n) {
+        if (h) h += 10;
+        h += gfx_rich(F_BODY, x, y + h, w, tx, cl, n, draw);
+    }
+    return h;
 }
 
 static void gp_build_cb(void *ctx, int ok, const char *out, const char *err) {
@@ -349,6 +432,10 @@ static void gp_rebuild(Screen *s) {
     list_clear(l);
     int st = gp_status(gp);
     LItem *it;
+    if ((st == ST_NEED_ROM || (st == ST_NEED_BUILD && !can_build_here(gp))) && !gp->url[0]) {
+        it = list_add(l, LK_ACTION, "Set up Wi-Fi", "to add it from a phone or PC");
+        if (it) it->id = 6;
+    }
     if (st == ST_READY) { it = list_add(l, LK_ACTION, "Play", NULL); if (it) it->id = 0; }
     else if (st == ST_NEED_BUILD && can_build_here(gp)) { it = list_add(l, LK_ACTION, "Build now", NULL); if (it) it->id = 1; }
     else { it = list_add(l, LK_ACTION, "Play", "not ready yet"); if (it) { it->id = 0; it->enabled = 0; } }
@@ -361,12 +448,14 @@ static void gp_rebuild(Screen *s) {
     if ((it = list_add(l, LK_ACTION, "About", NULL))) it->id = 5;
     list_select(l, keep);
     /* panel above the list */
-    char txt[1400];
-    if (st == ST_READY) SCPY(txt, gp->gi.description);
-    else panel_text(gp, txt, sizeof txt);
     int tw = 800 - 48;
-    int th = txt[0] ? gfx_wrap_h(F_BODY, txt, tw) : 0;
-    gp->panel_h = txt[0] ? th + (st == ST_READY ? 36 : 36 + 44) : 0;
+    if (st == ST_READY) {
+        int th = gp->gi.description[0] ? gfx_wrap_h(F_BODY, gp->gi.description, tw) : 0;
+        gp->panel_h = th ? th + 36 : 0;
+    } else {
+        int th = panel_body(gp, st, 0, 0, tw, 0);
+        gp->panel_h = th ? th + 36 + 44 : 0;
+    }
     s->ly = TOPBAR_H + 24 + (gp->panel_h ? gp->panel_h + 20 : 0);
     s->lh = UI_H - HINT_H - 12 - s->ly;
 }
@@ -392,6 +481,7 @@ static void gp_select(Screen *s, int idx) {
         screen_push(bindings_screen_new(gp->id, ttl));
         break;
     case 5: screen_push(about_screen_new(gp->id)); break;
+    case 6: screen_push(wifi_screen_new()); break;
     }
     (void)gi;
 }
@@ -427,15 +517,13 @@ static void gp_draw(Screen *s) {
     if (gp->panel_h) {
         int px = 420, py = TOPBAR_H + 24, pw = 800;
         gfx_rrect(px, py, pw, gp->panel_h, 18, C_PANEL);
-        char txt[1400];
         int ty2 = py + 18;
-        if (st == ST_READY) SCPY(txt, gp->gi.description);
+        if (st == ST_READY) gfx_wrap(F_BODY, gp->gi.description, px + 24, ty2, pw - 48, C_DIM);
         else {
-            panel_text(gp, txt, sizeof txt);
             gfx_text(F_MEDB, panel_heading(st), px + 24, ty2, C_WARN, AL_LEFT, pw - 48);
             ty2 += 44;
+            panel_body(gp, st, px + 24, ty2, pw - 48, 1);
         }
-        gfx_wrap(F_BODY, txt, px + 24, ty2, pw - 48, st == ST_READY ? C_DIM : C_TEXT);
     }
 }
 
@@ -455,11 +543,8 @@ void gamepage_open(int idx) {
     s->on_destroy = gp_destroy;
     s->lx = 420; s->lw = 800; s->no_title = 1;
     if (gp_load(gp) != 0) { free(gp); s->priv = NULL; s->on_destroy = NULL; list_free(&s->list); free(s); return; }
-    if (gp_status(gp) != ST_READY) {
-        char u[200], err[100];
-        if (ctl_text(u, sizeof u, err, sizeof err, "web", "url", NULL) == 0) SCPY(gp->url, u);
-    }
     s->on_select = gp_select;
+    s->on_reload = gp_resume;
     s->on_draw = gp_draw;
     s->on_resume = gp_resume;
     gp_rebuild(s);
@@ -482,7 +567,11 @@ static void res_fill(Screen *s) {
     int keep = l->sel;
     list_clear(l);
     p->nvals = 0;
-    list_add(l, LK_INFO, "Smaller sizes run faster on the Pi Zero 2 W. The picture is scaled up to fill the screen.", NULL);
+    list_add(l, LK_INFO, "Smaller sizes run faster on the Pi Zero 2 W.", NULL);
+    list_add(l, LK_HEADER, "Pixels", NULL);
+    LItem *a = list_add(l, LK_RADIO, "Smooth", NULL), *b = list_add(l, LK_RADIO, "Sharp (hard pixels)", NULL);
+    if (a) { a->id = 100; a->on = strcmp(p->filter, "nearest") != 0; }
+    if (b) { b->id = 101; b->on = !a->on; }
     Tsv t;
     char err[200];
     if (ctl(&t, err, sizeof err, "res-list", p->id, NULL) != 0) {
@@ -493,7 +582,7 @@ static void res_fill(Screen *s) {
             const Row *r = &t.r[i];
             if (strcmp(grp, rf(r, 2)) != 0) {
                 SCPY(grp, rf(r, 2));
-                list_add(l, LK_HEADER, !strcmp(grp, "native") ? "NATIVE" : !strcmp(grp, "16:9") ? "WIDESCREEN 16:9" : !strcmp(grp, "4:3") ? "CLASSIC 4:3" : grp, NULL);
+                list_add(l, LK_HEADER, !strcmp(grp, "native") ? "Native" : !strcmp(grp, "16:9") ? "Widescreen 16:9" : !strcmp(grp, "4:3") ? "Classic 4:3" : grp, NULL);
             }
             LItem *it = list_add(l, LK_RADIO, *rf(r, 1) ? rf(r, 1) : rf(r, 0), NULL);
             if (!it) break;
@@ -503,12 +592,26 @@ static void res_fill(Screen *s) {
         }
         tsv_free(&t);
     }
-    list_add(l, LK_HEADER, "PIXELS", NULL);
-    LItem *a = list_add(l, LK_RADIO, "Smooth", NULL), *b = list_add(l, LK_RADIO, "Sharp (hard pixels)", NULL);
-    if (a) { a->id = 100; a->on = strcmp(p->filter, "nearest") != 0; }
-    if (b) { b->id = 101; b->on = !a->on; }
-    list_select(l, keep > 1 ? keep : 1);
+    list_select(l, keep > 1 ? keep : 2);
 }
+
+/* Select the chosen picture size (not the Smooth/Sharp switch). */
+static void res_select_current(Screen *s) {
+    List *l = &s->list;
+    for (int i = 0; i < l->n; i++)
+        if (l->it[i].kind == LK_RADIO && l->it[i].on && l->it[i].id < 100) { l->sel = i; return; }
+}
+
+static void res_read_filter(ResP *p) {
+    Tsv t;
+    char err[100];
+    if (ctl(&t, err, sizeof err, "game", p->id, NULL) == 0) {
+        for (int i = 0; i < t.n; i++) if (!strcmp(rf(&t.r[i], 0), "filter")) SCPY(p->filter, rf(&t.r[i], 1));
+        tsv_free(&t);
+    }
+}
+
+static void res_reload(Screen *s) { res_read_filter(s->priv); res_fill(s); }
 
 static void res_select(Screen *s, int idx) {
     ResP *p = s->priv;
@@ -537,14 +640,10 @@ Screen *res_screen_new(const char *id, const char *name) {
     s->priv = p;
     s->on_destroy = res_destroy;
     s->on_select = res_select;
-    Tsv t;
-    char err[100];
-    if (ctl(&t, err, sizeof err, "game", id, NULL) == 0) {
-        for (int i = 0; i < t.n; i++) if (!strcmp(rf(&t.r[i], 0), "filter")) SCPY(p->filter, rf(&t.r[i], 1));
-        tsv_free(&t);
-    }
+    s->on_reload = res_reload;
+    res_read_filter(p);
     res_fill(s);
-    list_select_on(&s->list);
+    res_select_current(s);
     return s;
 }
 
@@ -579,6 +678,8 @@ static void mods_fill(Screen *s) {
     list_select(l, keep);
 }
 
+static void mods_reload(Screen *s) { mods_fill(s); }
+
 static void mods_select(Screen *s, int idx) {
     ModP *p = s->priv;
     LItem *it = &s->list.it[idx];
@@ -601,6 +702,7 @@ Screen *mods_screen_new(const char *id, const char *name) {
     s->priv = p;
     s->on_destroy = res_destroy;
     s->on_select = mods_select;
+    s->on_reload = mods_reload;
     s->list.rowh = 66;
     mods_fill(s);
     return s;
@@ -637,6 +739,8 @@ static void about_draw(Screen *s) {
     }
 }
 
+static void about_reload(Screen *s) { GP *gp = s->priv; gp_load(gp); ui_dirty(); }
+
 Screen *about_screen_new(const char *id) {
     Screen *s = screen_new("About", "B Back", 0);
     GP *gp = calloc(1, sizeof *gp);
@@ -647,5 +751,6 @@ Screen *about_screen_new(const char *id) {
     s->priv = gp;
     s->on_destroy = gp_destroy;
     s->on_draw = about_draw;
+    s->on_reload = about_reload;
     return s;
 }

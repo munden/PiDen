@@ -201,10 +201,35 @@ void list_draw(List *l, int x, int y, int w, int h) {
     }
 }
 
-/* ------------------------------------------------------------ screens */
 #define MAXSTACK 16
 static Screen *stack[MAXSTACK];
 static int depth;
+
+/* Word-wrapped text made of coloured pieces (for example a sentence with the web address in amber).
+   Returns the height used. With draw == 0 it only measures. */
+int gfx_rich(int font, int x, int y, int w, const char *const *txt, const Col *col, int n, int draw) {
+    int lh = gfx_text_h(font), cx = 0, cy = 0, space = gfx_text_w(font, "a a") - gfx_text_w(font, "aa");
+    for (int i = 0; i < n; i++) {
+        const char *p = txt[i];
+        while (*p) {
+            if (*p == ' ') { cx += space; p++; continue; }
+            if (*p == '\n') { cx = 0; cy += lh; p++; continue; }
+            char word[200];
+            size_t k = 0;
+            while (*p && *p != ' ' && *p != '\n' && k < sizeof word - 1) word[k++] = *p++;
+            word[k] = 0;
+            int ww = gfx_text_w(font, word);
+            if (cx > 0 && cx + ww > w) { cx = 0; cy += lh; }
+            if (draw) gfx_text(font, word, x + cx, y + cy, col[i], AL_LEFT, 0);
+            cx += ww;
+        }
+    }
+    return cy + lh;
+}
+
+Screen *screen_at(int i) { return i >= 0 && i < depth ? stack[i] : NULL; }
+
+/* ------------------------------------------------------------ screens */
 static int64_t trans_t0;
 static int trans_dir = 1;
 
@@ -374,15 +399,18 @@ void draw_topbar(void) {
     int np = pads_count();
     snprintf(buf, sizeof buf, "%d", np);
     Col pc = np > 0 ? C_TEXT : C_FAINT;
-    rx -= gfx_text(F_BODYB, buf, rx, cy - gfx_text_h(F_BODYB) / 2, pc, AL_RIGHT, 0) + 10;
-    rx -= 40;
-    icon_pad(rx, cy, pc);
+    rx -= gfx_text(F_BODYB, buf, rx, cy - gfx_text_h(F_BODYB) / 2, pc, AL_RIGHT, 0) + 8;
+    rx -= 36;
+    if (gfx_icon("gamepad", rx, cy - 18, 36, pc) != 0) icon_pad(rx - 4, cy, pc);
     rx -= 30;
 
     Col bc = g_net.bt_powered ? C_ACCENT : C_FAINT;
-    gfx_rrect(rx - 46, cy - 14, 46, 28, 14, g_net.bt_powered ? C_ACCENT_D : RGBA(255, 255, 255, 14));
-    gfx_text(F_SMALL, "BT", rx - 23, cy - gfx_text_h(F_SMALL) / 2, bc, AL_CENTER, 0);
-    rx -= 46 + 30;
+    rx -= 30;
+    if (gfx_icon("bluetooth", rx, cy - 15, 30, bc) != 0) {
+        gfx_rrect(rx - 16, cy - 14, 46, 28, 14, g_net.bt_powered ? C_ACCENT_D : RGBA(255, 255, 255, 14));
+        gfx_text(F_SMALL, "BT", rx + 7, cy - gfx_text_h(F_SMALL) / 2, bc, AL_CENTER, 0);
+    }
+    rx -= 30;
 
     int connected = strcmp(g_net.wifi_state, "connected") == 0;
     const char *label = connected ? (g_net.ip[0] ? g_net.ip : g_net.ssid)
@@ -390,8 +418,13 @@ void draw_topbar(void) {
                                   : strcmp(g_net.wifi_state, "off") == 0 ? "Wi-Fi off"
                                   : g_net.valid ? "No network" : "";
     int lw = gfx_text(F_BODYB, label, rx, cy - gfx_text_h(F_BODYB) / 2, connected || g_net.ip[0] ? C_TEXT : C_DIM, AL_RIGHT, 300);
-    rx -= lw + 12;
-    draw_bars(rx - 40, cy - 8, connected ? (g_net.signal > 0 ? g_net.signal : 100) : 0, C_ACCENT, C_LINE);
+    rx -= lw + 10;
+    int sig = connected ? (g_net.signal > 0 ? g_net.signal : 100) : 0;
+    int lvl = sig <= 0 ? 0 : sig < 25 ? 1 : sig < 50 ? 2 : sig < 75 ? 3 : 4;
+    char in[16];
+    snprintf(in, sizeof in, "wifi%d", lvl);
+    rx -= 34;
+    if (gfx_icon(in, rx, cy - 17, 34, connected ? C_ACCENT : C_DIM) != 0) draw_bars(rx - 6, cy - 8, sig, C_ACCENT, C_LINE);
 }
 
 static void glyph(int x, int cy, const char *g, int *wout) {

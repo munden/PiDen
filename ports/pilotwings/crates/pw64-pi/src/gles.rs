@@ -102,6 +102,8 @@ pub struct Renderer {
     depth16: bool,
     cur_fbo: gl::GLuint,
     st: State,
+    dump_at: Option<u64>,
+    stats_tasks_total: u64,
 }
 
 fn pot(v: u32) -> u32 {
@@ -264,7 +266,11 @@ impl Renderer {
             max_tex,
             depth16,
             cur_fbo: u32::MAX,
+            dump_at: std::env::var("PW64_DUMP_DRAWS").ok().and_then(|v| v.parse().ok()),
+            stats_tasks_total: 0,
             st: State::default(),
+            dump_at: std::env::var("PW64_DUMP_DRAWS").ok().and_then(|v| v.parse().ok()),
+            stats_tasks_total: 0,
         };
         r.set_size(size);
         Ok(r)
@@ -689,6 +695,28 @@ impl Renderer {
             (g.Enable)(gl::SCISSOR_TEST);
         }
         self.st = State::default();
+        if let Some(n) = self.dump_at {
+            if self.stats_tasks_total == n {
+                for (i, d) in frame.draws.iter().enumerate() {
+                    eprintln!(
+                        "[dump] draw {i}: n={} mode={:?} blend={:?}/{:?} depth(t={},w={},decal={}) cull={} 3d={} tex={} scissor={:?} wide={:?}",
+                        d.vertex_count,
+                        d.pipeline.shader.mode,
+                        d.pipeline.shader.blend.kind,
+                        d.pipeline.shader.blend.alpha_test,
+                        d.pipeline.depth.test,
+                        d.pipeline.depth.write,
+                        d.pipeline.depth.decal,
+                        d.pipeline.cull,
+                        d.is_3d,
+                        d.textures.iter().filter(|t| t.is_some()).count(),
+                        d.scissor,
+                        d.wide
+                    );
+                }
+            }
+            self.stats_tasks_total += 1;
+        }
         for d in &frame.draws {
             if d.vertex_count == 0 {
                 continue;

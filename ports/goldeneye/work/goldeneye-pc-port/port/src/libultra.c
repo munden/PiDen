@@ -217,7 +217,11 @@ static void portHeartbeatCheck(void)
      * dumps. Use a longer window and stop after a few reports. */
     static int fired = 0;
     uint64_t now = sysGetMicroseconds();
-    if (fired < 3 && now - g_lastFrameUs > 8000000 && now - g_lastHeartbeatUs > 5000000) {
+    /* PiDen: the first frame needs the ROM mapped, the models loaded and the first shaders compiled, which takes
+     * 8 s and more under qemu and some seconds on a Pi Zero 2 W. Until the first frame is out only a stall of
+     * two minutes counts as a hang. The report only logs; nothing here ever stops or touches the game. */
+    const uint64_t limit = g_framesRendered > 0 ? 8000000ull : 120000000ull;
+    if (fired < 3 && now - g_lastFrameUs > limit && now - g_lastHeartbeatUs > 5000000) {
         fired++;
         g_lastHeartbeatUs = now;
         sysLogPrintf(LOG_ERROR,

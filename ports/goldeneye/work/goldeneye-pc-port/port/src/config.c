@@ -195,6 +195,12 @@ static int parseInt(const char *s)
     return v * sign;
 }
 
+/* <stdlib.h> is the N64 stub in C TUs (port/shim/stdlib.h) and has no atof: without this declaration the call was
+ * an implicit `int atof()`, so the double result was read as garbage in an integer register. Every float option
+ * (Game.ScreenShakeIntensity, ...) came back as an unrelated number, in practice the range maximum after clamping
+ * (the "saved as 10 whatever was loaded" finding). */
+extern double atof(const char *s);
+
 static float parseFloat(const char *s)
 {
     while (*s == ' ' || *s == '\t') s++;

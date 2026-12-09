@@ -129,6 +129,7 @@ struct Screen {
     void (*on_draw)(Screen *);
     void (*on_resume)(Screen *);
     void (*on_destroy)(Screen *);
+    void (*on_reload)(Screen *); /* the game list or settings changed behind our back: re-read, keep selection */
     void *priv;
 };
 Screen *screen_new(const char *title, const char *hints, int has_list);
@@ -137,6 +138,8 @@ void screen_pop(void);
 void screen_pop_to_root(void);
 Screen *screen_top(void);
 int screen_depth(void);
+Screen *screen_at(int i);
+int gfx_rich(int font, int x, int y, int w, const char *const *txt, const Col *col, int n, int draw);
 void screen_press(int btn, int sym);
 void screen_update(void);
 void screen_draw(void);
@@ -221,7 +224,7 @@ int btn_from_name(const char *name);
 typedef enum { ST_READY, ST_NEED_ROM, ST_NEED_BUILD, ST_UNSUPPORTED } GStatus;
 typedef struct {
     char id[48], name[96], detail[256];
-    int status;
+    int status, order;
     SDL_Texture *cover;
     int cover_tried;
 } Game;
@@ -229,6 +232,7 @@ extern Game *g_games;
 extern int g_ngames;
 extern char g_games_err[512];
 int games_reload(void);
+const char *web_url(void);
 void games_free_textures(void);
 const char *status_label(int st);
 

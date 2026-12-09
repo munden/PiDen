@@ -66,8 +66,23 @@ namespace {
             if (type == 0 || origin == 0) { gfx::present_black(); gfx::swap(); return; }
             int w = 0, h = 0;
             int rt = f3d::target_for_origin(origin, &w, &h);
+            if (std::getenv("CONKER_TRACE_VI")) {
+                static uint32_t last[6];
+                uint32_t cur[6] = {vi->VI_STATUS_REG, vi->VI_WIDTH_REG, vi->VI_H_START_REG, vi->VI_V_START_REG, vi->VI_X_SCALE_REG, vi->VI_Y_SCALE_REG};
+                if (std::memcmp(cur, last, sizeof(cur))) { std::memcpy(last, cur, sizeof(cur));
+                    std::fprintf(stderr, "[vi] status %08x width %u origin %06x hstart %08x vstart %08x xscale %08x yscale %08x -> rt %d (%dx%d)\n", cur[0], cur[1], origin, cur[2], cur[3], cur[4], cur[5], rt, w, h); }
+            }
             if (rt >= 0) { last_rt_ = rt; }
-            if (last_rt_ >= 0) gfx::present(last_rt_, 0, 0, 1, 1);
+            if (rt >= 0) {
+                // the part of the framebuffer the VI scans out: its horizontal and vertical window times the scale
+                int hs = (vi->VI_H_START_REG >> 16) & 0x3FF, he = vi->VI_H_START_REG & 0x3FF;
+                int vs = (vi->VI_V_START_REG >> 16) & 0x3FF, ve = vi->VI_V_START_REG & 0x3FF;
+                float cols = (he - hs) * (float)(vi->VI_X_SCALE_REG & 0xFFF) / 1024.0f;
+                float rows = (ve - vs) * (float)(vi->VI_Y_SCALE_REG & 0xFFF) / 2048.0f;
+                crop_u_ = (cols >= 16 && cols < w) ? cols / (float)w : 1.0f;
+                crop_v_ = (rows >= 16 && rows < h) ? rows / (float)h : 1.0f;
+            }
+            if (last_rt_ >= 0) gfx::present(last_rt_, 0, 1.0f - crop_v_, crop_u_, 1.0f);
             else gfx::present_black();
             if (piden::preview_wanted() || (piden::opts.screenshot_every && (frames_ % piden::opts.screenshot_every) == 0)) {
                 std::vector<uint8_t> px; int sw, sh;
@@ -118,6 +133,7 @@ namespace {
         }
         bool ok_ = false;
         int last_rt_ = -1;
+        float crop_u_ = 1.0f, crop_v_ = 1.0f;
         uint64_t frames_ = 0, dls_ = 0, last_frames_ = 0, last_dls_ = 0;
         uint64_t acc_draws_ = 0, acc_tris_ = 0, acc_rects_ = 0, acc_binds_ = 0;
         Clock::time_point last_report_;
