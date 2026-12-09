@@ -3,6 +3,7 @@
 #define _DEFAULT_SOURCE 1
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -100,17 +101,16 @@ static void test_stick(void) {
     int8_t x, y;
     begin("stick shape");
     pdb_stick_shape(0, 0, 0.12f, &x, &y);                         CHECK_EQ(x, 0); CHECK_EQ(y, 0);
-    pdb_stick_shape(0.10f, -0.10f, 0.12f, &x, &y);                CHECK_EQ(x, 0); CHECK_EQ(y, 0);   /* inside the dead zone */
+    pdb_stick_shape(0.08f, -0.08f, 0.12f, &x, &y);                CHECK_EQ(x, 0); CHECK_EQ(y, 0);   /* inside the dead zone */
     pdb_stick_shape(1, 0, 0.12f, &x, &y);                         CHECK_EQ(x, 80); CHECK_EQ(y, 0);
     pdb_stick_shape(0, -1, 0.12f, &x, &y);                        CHECK_EQ(x, 0); CHECK_EQ(y, -80);
     pdb_stick_shape(1, 1, 0.12f, &x, &y);                         CHECK_EQ(x, 70); CHECK_EQ(y, 70); /* a square-gated pad's corner */
     pdb_stick_shape(-0.7071f, 0.7071f, 0.12f, &x, &y);            CHECK_EQ(x, -70); CHECK_EQ(y, 70);/* a round gate on the diagonal */
     pdb_stick_shape(5, 5, 0.12f, &x, &y);                         CHECK_EQ(x, 70); CHECK_EQ(y, 70); /* over-range is clamped */
-    pdb_stick_shape(0.56f, 0, 0.12f, &x, &y);                     CHECK(x > 30 && x < 40);          /* (0.56-0.12)/0.88 = 0.5 */
+    pdb_stick_shape(0.56f, 0, 0.12f, &x, &y);                     CHECK_EQ(x, 40);                  /* (0.56-0.12)/0.88 = 0.5 of 80 */
     pdb_stick_shape(0.9239f, 0.3827f, 0.0f, &x, &y);              CHECK(x >= 79 && x <= 80); CHECK(y >= 32 && y <= 34);
     for (int i = 0; i < 360; i++) {                               /* never outside the octagon */
         float a = (float)i * 3.14159265f / 180.0f;
-        extern float cosf(float), sinf(float);
         pdb_stick_shape(cosf(a), sinf(a), 0.1f, &x, &y);
         CHECK(x >= -80 && x <= 80 && y >= -80 && y <= 80 && abs(x) + abs(y) <= 140);
     }
@@ -217,7 +217,7 @@ static void test_bindings_file(void) {
     CHECK_EQ(pdb_init("othergame"), 0);
     key(SDL_SCANCODE_E, true);   CHECK_EQ(rd(0).buttons, PDB_A);
     key(SDL_SCANCODE_E, false);  rd(0);
-    key(SDL_SCANCODE_Q, true);   CHECK_EQ(rd(0).buttons, PDB_A);
+    key(SDL_SCANCODE_Q, true);   CHECK_EQ(rd(0).buttons, 0);       /* its own section replaced key.a, as above */
     key(SDL_SCANCODE_Q, false);  rd(0);
     p = rd(0); CHECK_EQ(p.buttons, 0);
     pdb_shutdown();
@@ -396,6 +396,10 @@ static void test_pads(void) {
     pdb_poll();                                                    /* the add event asks for a rescan */
     CHECK(rd(0).connected);
     CHECK_EQ(pdb_num_players(), 1);
+    SDL_JoystickSetVirtualAxis(js, 4, -32768);                     /* triggers rest at the bottom of their range */
+    SDL_JoystickSetVirtualAxis(js, 5, -32768);
+    pdb_poll();
+    CHECK_EQ(rd(0).buttons, 0);
 
     /* virtual game controller layout: buttons in SDL order (a b x y back guide start ls rs lb rb up down left right) */
     SDL_JoystickSetVirtualButton(js, 0, 1);                        /* A */
@@ -408,6 +412,8 @@ static void test_pads(void) {
     CHECK_EQ(rd(0).buttons, PDB_B | PDB_START);
     SDL_JoystickSetVirtualButton(js, 2, 0);
     SDL_JoystickSetVirtualButton(js, 6, 0);
+    pdb_poll();
+    CHECK_EQ(rd(0).buttons, 0);
     /* a tap that ends before the game looks: kept */
     SDL_JoystickSetVirtualButton(js, 1, 1);
     pdb_poll();
@@ -417,10 +423,10 @@ static void test_pads(void) {
     CHECK_EQ(rd(0).buttons, 0);
     SDL_JoystickSetVirtualButton(js, 9, 1);                        /* LB -> Z */
     SDL_JoystickSetVirtualButton(js, 10, 1);                       /* RB -> R */
-    SDL_JoystickSetVirtualButton(js, 11, 1);                       /* dpad up */
+    SDL_JoystickSetVirtualButton(js, 13, 1);                       /* dpad left */
     pdb_poll();
-    CHECK_EQ(rd(0).buttons, PDB_Z | PDB_R | PDB_DUP);
-    SDL_JoystickSetVirtualButton(js, 9, 0); SDL_JoystickSetVirtualButton(js, 10, 0); SDL_JoystickSetVirtualButton(js, 11, 0);
+    CHECK_EQ(rd(0).buttons, PDB_Z | PDB_R | PDB_DLEFT);
+    SDL_JoystickSetVirtualButton(js, 9, 0); SDL_JoystickSetVirtualButton(js, 10, 0); SDL_JoystickSetVirtualButton(js, 13, 0);
     pdb_poll();
     CHECK_EQ(rd(0).buttons, 0);
 
@@ -447,19 +453,19 @@ static void test_pads(void) {
     pdb_free_right_stick(false);
     SDL_JoystickSetVirtualAxis(js, 3, 32767);
     pdb_poll();
-    p = rd(0); CHECK_EQ(p.buttons, PDB_CDOWN | PDB_DUP);           /* +righty: cdown (default), dup (fixture) */
+    p = rd(0); CHECK_EQ(p.buttons, PDB_DUP);                       /* +righty: dup (fixture); cdown was replaced by [test] */
     SDL_JoystickSetVirtualAxis(js, 3, 0);
     SDL_JoystickSetVirtualAxis(js, 3, 8000);                       /* 24%: under the 50% line */
     pdb_poll();
     CHECK_EQ(rd(0).buttons, 0);
     SDL_JoystickSetVirtualAxis(js, 3, 0);
-    SDL_JoystickSetVirtualAxis(js, 4, 12000);                      /* lefttrigger 37%: above 30% -> cdown (fixture) and z (default) */
+    SDL_JoystickSetVirtualAxis(js, 4, -10000);                     /* lefttrigger 35%: above 30% -> cdown (fixture) and z (default) */
     pdb_poll();
     CHECK_EQ(rd(0).buttons, PDB_CDOWN | PDB_Z);
-    SDL_JoystickSetVirtualAxis(js, 4, 6000);                       /* 18% */
+    SDL_JoystickSetVirtualAxis(js, 4, -20000);                     /* 20% */
     pdb_poll();
     CHECK_EQ(rd(0).buttons, 0);
-    SDL_JoystickSetVirtualAxis(js, 4, 0);
+    SDL_JoystickSetVirtualAxis(js, 4, -32768);
 
     /* keyboard and pad both feed player 0 */
     key(SDL_SCANCODE_X, true);
@@ -470,9 +476,11 @@ static void test_pads(void) {
     SDL_JoystickSetVirtualButton(js, 6, 0);
     pdb_poll();
 
-    /* a second pad is player 1; pulling the first leaves the slot empty (no shuffling) */
+    /* a second pad is player 1 */
     SDL_Joystick *js2 = attach(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15);
     CHECK(js2 != NULL);
+    SDL_JoystickSetVirtualAxis(js2, 4, -32768);
+    SDL_JoystickSetVirtualAxis(js2, 5, -32768);
     pdb_poll();
     CHECK(rd(1).connected);
     CHECK_EQ(pdb_num_players(), 2);
