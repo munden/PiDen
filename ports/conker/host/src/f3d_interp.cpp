@@ -665,6 +665,7 @@ void do_vtx(uint32_t w0, uint32_t w1) {
         if (o.cy < -w2) cf |= 4; if (o.cy > w2) cf |= 8;
         if (o.cz < -o.cw) cf |= 16; if (o.cz > o.cw) cf |= 32;
         o.clip = cf;
+        if (g_dump && i < 2) std::fprintf(stderr, "[vtx] slot %d raw %d,%d,%d flag %d col %d,%d,%d,%d -> rgba %d,%d,%d,%d clip %g,%g,%g,%g lit %d nl %d adv %d amb %.2f,%.2f,%.2f\n", slot, rv.x, rv.y, rv.z, rv.flag, rv.r, rv.g, rv.b, rv.a, o.rgba[0], o.rgba[1], o.rgba[2], o.rgba[3], o.cx, o.cy, o.cz, o.cw, (int)lighting, num_lights, (int)S.advanced_lighting, S.lights[num_lights].r, S.lights[num_lights].g, S.lights[num_lights].b);
         g_slot_epoch[slot] = 0;   // pool copy is stale
         g_stats.verts++;
     }
@@ -1145,8 +1146,18 @@ void run_task(uint32_t dl_addr) {
     g_dump = (g_task_no == g_dump_task);
     g_task_no++;
     run_dl(dl_addr);
-    g_dump = false;
     flush();
+    if (g_dump) {
+        for (size_t i = 0; i < g_targets.size(); i++) {
+            if (g_targets[i].rt < 0) continue;
+            std::vector<uint8_t> px; int w, h;
+            gfx::screenshot_rgba(g_targets[i].rt, px, &w, &h);
+            char name[256]; std::snprintf(name, sizeof name, "/tmp/claude-0/s/565085732963/scratchpad/conker/run1/rt%zu_task%u.ppm", i, g_task_no - 1);
+            FILE* f = std::fopen(name, "wb");
+            if (f) { std::fprintf(f, "P6\n%d %d\n255\n", w, h); for (int y = h - 1; y >= 0; y--) for (int x = 0; x < w; x++) std::fwrite(&px[((size_t)y * w + x) * 4], 1, 3, f); std::fclose(f); }
+        }
+    }
+    g_dump = false;
 }
 
 int target_for_origin(uint32_t origin, int* w, int* h) {
@@ -1155,7 +1166,7 @@ int target_for_origin(uint32_t origin, int* w, int* h) {
     for (size_t i = 0; i < g_targets.size(); i++) {
         const Target& t = g_targets[i];
         if (t.rt < 0 || !t.main) continue;
-        if (o >= t.addr && o < t.addr + (uint32_t)t.w * t.h * 2) { best = (int)i; if (o == t.addr) break; }
+        if (o >= t.addr && o < t.addr + (uint32_t)t.w * t.h * 2 && (best < 0 || t.addr > g_targets[best].addr)) best = (int)i;
     }
     if (best < 0) return -1;
     if (w) *w = g_targets[best].w;

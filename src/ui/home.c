@@ -205,6 +205,39 @@ static void draw_settings_icon(int x, int y, int s) {
     }
 }
 
+/* First-run hint while no controller is connected. */
+static void ctl_hint_parts(const char *tx[3], Col cl[3], int *nt) {
+    const char *url = web_url();
+    cl[0] = C_DIM; cl[1] = C_ACCENT; cl[2] = C_DIM;
+    if (url[0]) {
+        tx[0] = "Connect a controller: plug in a USB pad, or pair one from a phone at ";
+        tx[1] = url;
+        tx[2] = " or with a keyboard in Settings > Bluetooth";
+        *nt = 3;
+    } else {
+        tx[0] = "Connect a controller: plug in a USB pad, or pair one with a keyboard in Settings > Bluetooth";
+        *nt = 1;
+    }
+}
+
+static int ctl_hint_h(void) {
+    const char *tx[3];
+    Col cl[3];
+    int nt;
+    ctl_hint_parts(tx, cl, &nt);
+    return gfx_rich(F_SMALL, 0, 0, 1120 - 88, tx, cl, nt, 0) + 24;
+}
+
+static void draw_ctl_hint(int h) {
+    const char *tx[3];
+    Col cl[3];
+    int nt, w = 1120, x = (UI_W - w) / 2, y = UI_H - HINT_H - 8 - h;
+    ctl_hint_parts(tx, cl, &nt);
+    gfx_rrect(x, y, w, h, 16, RGBA(31, 38, 54, 235));
+    gfx_icon("gamepad", x + 16, y + (h - 32) / 2, 32, C_ACCENT);
+    gfx_rich(F_SMALL, x + 64, y + 12, w - 88, tx, cl, nt, 1);
+}
+
 static void home_draw(Screen *s) {
     Home *h = s->priv;
     int n = home_count();
@@ -221,7 +254,8 @@ static void home_draw(Screen *s) {
         gfx_text(F_BODY, "Press A to try again", x + 40, y + 108 + th, C_ACCENT, AL_LEFT, w - 80);
         return;
     }
-    int avail = UI_H - HINT_H - 10 - TOPBAR_H;
+    int hint_h = pads_count() == 0 ? ctl_hint_h() : 0; /* first-run hint takes room at the bottom */
+    int avail = UI_H - HINT_H - 10 - TOPBAR_H - (hint_h ? hint_h + 6 : 0);
     int tile = avail - 200;
     if (tile > 400) tile = 400;
     if (tile < 220) tile = 220;
@@ -272,9 +306,10 @@ static void home_draw(Screen *s) {
         if (g_ngames == 0)
             gfx_text(F_BODY, "No games installed yet. Add a game package from the web remote (see Settings).", UI_W / 2, cy + 96, C_WARN, AL_CENTER, 1100);
     }
+    if (hint_h) draw_ctl_hint(hint_h);
     /* position dots */
     if (n > 1 && n <= 24) {
-        int dw = n * 22, dx = (UI_W - dw) / 2 + 8, dy = UI_H - HINT_H - 8;
+        int dw = n * 22, dx = (UI_W - dw) / 2 + 8, dy = UI_H - HINT_H - 8 - (hint_h ? hint_h + 8 : 0);
         for (int i = 0; i < n; i++) gfx_circle(dx + i * 22, dy, i == h->sel ? 5 : 3, i == h->sel ? C_ACCENT : C_LINE);
     }
 }
@@ -311,6 +346,7 @@ void home_reload(Screen *s) {
 }
 
 static void home_resume(Screen *s) { (void)s; ui_dirty(); }
+static void home_destroy(Screen *s) { free(s->priv); }
 
 Screen *home_new(void) {
     Screen *s = screen_new("Home", "A Open,X Refresh,Y Settings", 0);
@@ -318,6 +354,7 @@ Screen *home_new(void) {
     Home *h = calloc(1, sizeof *h);
     if (!s || !h) { free(h); return s; }
     s->priv = h;
+    s->on_destroy = home_destroy;
     s->on_draw = home_draw;
     s->on_press = home_press;
     s->on_resume = home_resume;
@@ -559,7 +596,7 @@ int gamepage_is_top(const char *id) {
 /* The game page draws its own title through the cover column, so hide the generic one. */
 
 /* ---------------------------------------------------------- picture size */
-typedef struct { char id[48]; char vals[24][24]; int nvals; char filter[16]; } ResP;
+typedef struct { char id[48]; char vals[24][24]; int nvals; char filter[16]; int pin; } ResP;
 
 static void res_fill(Screen *s) {
     ResP *p = s->priv;
@@ -567,11 +604,6 @@ static void res_fill(Screen *s) {
     int keep = l->sel;
     list_clear(l);
     p->nvals = 0;
-    list_add(l, LK_INFO, "Smaller sizes run faster on the Pi Zero 2 W.", NULL);
-    list_add(l, LK_HEADER, "Pixels", NULL);
-    LItem *a = list_add(l, LK_RADIO, "Smooth", NULL), *b = list_add(l, LK_RADIO, "Sharp (hard pixels)", NULL);
-    if (a) { a->id = 100; a->on = strcmp(p->filter, "nearest") != 0; }
-    if (b) { b->id = 101; b->on = !a->on; }
     Tsv t;
     char err[200];
     if (ctl(&t, err, sizeof err, "res-list", p->id, NULL) != 0) {
@@ -592,14 +624,14 @@ static void res_fill(Screen *s) {
         }
         tsv_free(&t);
     }
-    list_select(l, keep > 1 ? keep : 2);
+    list_select(l, keep);
 }
 
 /* Select the chosen picture size (not the Smooth/Sharp switch). */
 static void res_select_current(Screen *s) {
     List *l = &s->list;
     for (int i = 0; i < l->n; i++)
-        if (l->it[i].kind == LK_RADIO && l->it[i].on && l->it[i].id < 100) { l->sel = i; return; }
+        if (l->it[i].kind == LK_RADIO && l->it[i].on) { l->sel = i; return; }
 }
 
 static void res_read_filter(ResP *p) {
@@ -613,19 +645,64 @@ static void res_read_filter(ResP *p) {
 
 static void res_reload(Screen *s) { res_read_filter(s->priv); res_fill(s); }
 
+static void res_set_filter(Screen *s, const char *f) {
+    ResP *p = s->priv;
+    char err[200];
+    if (!strcmp(p->filter, f)) return;
+    if (ctl(NULL, err, sizeof err, "set", p->id, "filter", f, NULL) != 0) { toast("Could not change it: %s", err); return; }
+    SCPY(p->filter, f);
+    toast("Saved");
+    ui_dirty();
+}
+
 static void res_select(Screen *s, int idx) {
     ResP *p = s->priv;
     LItem *it = &s->list.it[idx];
     char err[200];
-    if (it->id >= 100) {
-        const char *f = it->id == 100 ? "smooth" : "nearest";
-        if (ctl(NULL, err, sizeof err, "set", p->id, "filter", f, NULL) != 0) { toast("Could not change it: %s", err); return; }
-        SCPY(p->filter, f);
-    } else {
-        if (ctl(NULL, err, sizeof err, "set", p->id, "res", p->vals[it->id], NULL) != 0) { toast("Could not change it: %s", err); return; }
-    }
+    if (ctl(NULL, err, sizeof err, "set", p->id, "res", p->vals[it->id], NULL) != 0) { toast("Could not change it: %s", err); return; }
     res_fill(s);
     toast("Saved");
+}
+
+/* The Smooth / Sharp switch is pinned above the scrolling list so it is always in view. */
+static int res_press(Screen *s, int btn, int sym) {
+    (void)sym;
+    ResP *p = s->priv;
+    if (p->pin) {
+        switch (btn) {
+        case B_A: res_set_filter(s, !strcmp(p->filter, "nearest") ? "smooth" : "nearest"); return 1;
+        case B_LEFT: res_set_filter(s, "smooth"); return 1;
+        case B_RIGHT: res_set_filter(s, "nearest"); return 1;
+        case B_DOWN: p->pin = 0; s->list.hide_sel = 0; ui_dirty(); return 1;
+        case B_UP: return 1;
+        default: return btn != B_B;
+        }
+    }
+    if (btn == B_UP && s->list.sel <= list_first_selectable(&s->list)) {
+        p->pin = 1;
+        s->list.hide_sel = 1;
+        ui_dirty();
+        return 1;
+    }
+    return 0;
+}
+
+static void res_draw(Screen *s) {
+    ResP *p = s->priv;
+    int x = s->lx, w = s->lw, y = TOPBAR_H + 88, h = 64;
+    if (p->pin) gfx_rrect(x - 3, y - 3, w + 6, h + 6, 18, C_ACCENT);
+    gfx_rrect(x, y, w, h, 15, p->pin ? C_PANEL2 : C_PANEL);
+    gfx_text(F_MED, "Pixels", x + 26, y + (h - gfx_text_h(F_MED)) / 2, C_TEXT, AL_LEFT, 200);
+    gfx_text(F_SMALL, "Smaller sizes run faster", x + 160, y + (h - gfx_text_h(F_SMALL)) / 2, C_FAINT, AL_LEFT, 280);
+    int sharp = !strcmp(p->filter, "nearest");
+    const char *lab[2] = {"Smooth", "Sharp"};
+    int pw = 130, px = x + w - 20 - 2 * pw - 6;
+    for (int i = 0; i < 2; i++) {
+        int on = (i == 1) == sharp;
+        int bx = px + i * (pw + 6);
+        gfx_rrect(bx, y + 10, pw, h - 20, 12, on ? C_ACCENT : C_LINE);
+        gfx_text(F_BODY, lab[i], bx + pw / 2, y + (h - gfx_text_h(F_BODY)) / 2, on ? C_BG0 : C_DIM, AL_CENTER, pw);
+    }
 }
 
 static void res_destroy(Screen *s) { free(s->priv); }
@@ -640,7 +717,11 @@ Screen *res_screen_new(const char *id, const char *name) {
     s->priv = p;
     s->on_destroy = res_destroy;
     s->on_select = res_select;
+    s->on_press = res_press;
+    s->on_draw = res_draw;
     s->on_reload = res_reload;
+    s->ly = TOPBAR_H + 88 + 64 + 14;
+    s->lh = UI_H - HINT_H - 16 - s->ly;
     res_read_filter(p);
     res_fill(s);
     res_select_current(s);

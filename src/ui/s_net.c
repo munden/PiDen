@@ -533,7 +533,7 @@ static void guide_draw(Screen *s) {
         int th = gfx_wrap_h(F_MED, g->steps[i], tw - 60);
         int rh = th > 40 ? th : 40;
         gfx_circle(tx + 20, y + 20, 20, C_ACCENT);
-        char num[8];
+        char num[16];
         snprintf(num, sizeof num, "%d", i + 1);
         gfx_text(F_BODYB, num, tx + 20, y + 20 - gfx_text_h(F_BODYB) / 2, C_BG0, AL_CENTER, 0);
         gfx_wrap(F_MED, g->steps[i], tx + 60, y + (rh - th) / 2, tw - 60, C_TEXT);

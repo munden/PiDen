@@ -266,8 +266,6 @@ impl Renderer {
             max_tex,
             depth16,
             cur_fbo: u32::MAX,
-            dump_at: std::env::var("PW64_DUMP_DRAWS").ok().and_then(|v| v.parse().ok()),
-            stats_tasks_total: 0,
             st: State::default(),
             dump_at: std::env::var("PW64_DUMP_DRAWS").ok().and_then(|v| v.parse().ok()),
             stats_tasks_total: 0,
@@ -717,9 +715,25 @@ impl Renderer {
             }
             self.stats_tasks_total += 1;
         }
+        // Shadow volumes: the game writes a depth-image pass (needs gl_FragDepth / stencil tricks) and then draws the same
+        // triangles as a translucent dark layer that only shows where the depth pass left its marks. Without the depth pass
+        // that layer would darken a whole trapezoid, so both are dropped (no glider shadow on the ground).
+        let mut shadow: Option<(usize, u32)> = None;
         for d in &frame.draws {
             if d.vertex_count == 0 {
                 continue;
+            }
+            if d.pipeline.shader.mode == ShaderMode::DepthImage {
+                shadow = Some((d.first_vertex as usize, d.vertex_count));
+                continue;
+            }
+            if let Some((first, n)) = shadow.take() {
+                let same = d.vertex_count == n
+                    && d.pipeline.shader.blend.kind == FinalBlend::Alpha
+                    && frame.vertices[first].pos == frame.vertices[d.first_vertex as usize].pos;
+                if same {
+                    continue;
+                }
             }
             let (screen, sc) = self.placement(d);
             if sc[2] == 0 || sc[3] == 0 {

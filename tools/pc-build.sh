@@ -30,10 +30,12 @@ case ",$build," in
 esac
 binary=$(ini binary)
 at_runtime=$(ini rom_at_runtime)
+to_build=$(ini rom_to_build)
+need_rom=yes; if [ "$at_runtime" = yes ] && [ "$to_build" != yes ]; then need_rom=no; fi
 shas=$(ini rom_sha1)
 [ -x "$G/build.sh" ] || die "games/$ID/build.sh is missing"
 
-if [ "$at_runtime" != yes ]; then
+if [ "$need_rom" = yes ]; then
   if [ -z "$ROM" ] && [ -d "$ROOT/roms" ]; then
     for f in "$ROOT"/roms/*; do
       [ -f "$f" ] || continue
@@ -53,7 +55,7 @@ fi
 WORK=${PIDEN_PC_WORK:-$ROOT/work/pc-build}/$ID
 mkdir -p "$WORK"
 echo "building $ID in $WORK"
-if [ "$at_runtime" = yes ]; then
+if [ "$need_rom" != yes ]; then
   sh "$G/build.sh" --cross "$WORK"
 else
   sh "$G/build.sh" --cross "$WORK" "$ROM"
@@ -79,4 +81,4 @@ mkdir -p "$DIST"
 OUT=$DIST/$ID-$version.tar.gz
 ( cd "$STAGE" && tar --owner=0 --group=0 --numeric-owner -czf "$OUT" -- * )
 echo "package: $OUT ($(du -h "$OUT" | cut -f1))"
-if [ "$at_runtime" != yes ]; then echo "note: it contains data from your ROM; keep it to yourself."; fi
+if [ "$at_runtime" != yes ] || [ "$to_build" = yes ]; then echo "note: it was made with your ROM; keep it to yourself."; fi

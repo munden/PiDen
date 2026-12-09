@@ -1,15 +1,16 @@
 # Pilotwings 64
 
-Native port, written in Rust on top of the community decompilation: SDL2, OpenGL ES 2, the PiDen bridge.
-The sources are in `ports/pilotwings/` (program name `pilotwings-pi`). Needs the **US** ROM every start
-(SHA-1 `ec771aedf54ee1b214c25404fb4ec51cfd43191a`); the game's data is read from it and stored nowhere else.
+A native program for the Pi Zero 2 W: the community decompilation compiled natively, hosted by the Birdman64
+runtime, with PiDen's own OpenGL ES 2.0 renderer, SDL2 and the PiDen bridge. The sources and the full notes are in
+`ports/pilotwings/` (read `ports/pilotwings/README.md`).
 
-## State
-
-- `build = none`: PiDen has no `build.sh` for it. The program is built outside PiDen and installed as a game package
-  (`piden-package.ini` with `game = pilotwings`, plus `pilotwings-pi`); see `docs/porting.md`.
-- `run.sh` starts `$PIDEN_BIN` with `PIDEN_ROM` in the environment and logs to `run.log`. It only works once a package
-  with that program is installed. It has not been run on a real Pi.
-- `mods.ini` is empty (valid, no modifications offered). The program reads some `PW64_*` environment variables
-  (widescreen, frame rate, view distance, filter) but none is offered here until each is checked on the device.
-- The SHA-1 is the hash of the ROM the owner supplied; a web search did not confirm it against No-Intro.
+- **ROM:** the US version, SHA-1 `ec771aedf54ee1b214c25404fb4ec51cfd43191a` (the hash the decompilation and Birdman64
+  name). It is needed to build and at every start.
+- **Build (on an x86_64 PC):** `tools/pc-build.sh pilotwings /path/to/rom.z64` makes a package; install it from the
+  web page's Files tab or with `pidenctl install`. The program contains compiled game code, so the package is for your
+  own use and must not be shared.
+- **Picture size:** 426x240 until you choose another. Widescreen is automatic on a 16:9 size.
+- **Modifications:** 30 frames a second, fill the screen, original 4:3, far view (`mods.ini`).
+- **State:** on a PC with a strict OpenGL ES 2.0 context it plays from the title through the menus into a flight.
+  The Pi program starts under emulation. Nothing has run on a real Pi: frame rate, sound and controllers there are
+  unknown. There is no shadow under the aircraft, and sound has not been listened to.

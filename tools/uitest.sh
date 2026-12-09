@@ -1,6 +1,9 @@
 #!/bin/bash
-# UI test: runs bin/piden-ui in a virtual X server against tools/fake-pidenctl, drives it with scripts,
-# saves screenshots to tests/out/ui/*.png and checks launch / SIGUSR1 / fifo behaviour.
+# UI test: runs bin/piden-ui in a virtual X server against the real bin/pidenctl (PIDEN_FAKE=1) with a
+# fake sm64 program, drives it with scripts, saves screenshots to tests/out/ui/*.png and checks launch,
+# SIGUSR1 and fifo behaviour. tools/fake-pidenctl is used only for states the real tool cannot produce
+# here (need-build with a build in progress, zero games).
+# UI_BIN=path runs another binary (make uitest-asan uses the sanitizer build).
 # Needs: xvfb-run, ImageMagick (convert) or python3 for the BMP -> PNG step.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -8,11 +11,14 @@ cd "$ROOT"
 OUT=$ROOT/tests/out/ui
 mkdir -p "$OUT"
 rm -f "$OUT"/*.png "$OUT"/*.bmp
-make -s ui || { echo "build failed"; exit 1; }
+UI_BIN=${UI_BIN:-$ROOT/bin/piden-ui}
+[ -x "$UI_BIN" ] || make -s ui || { echo "build failed"; exit 1; }
 command -v xvfb-run >/dev/null || { echo "SKIP: xvfb-run not installed"; exit 0; }
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
+# leaks inside the system libraries (SDL, Mesa, X11, fontconfig) are not ours
+printf 'leak:libX11\nleak:libGL\nleak:libgallium\nleak:libLLVM\nleak:libfontconfig\nleak:libdbus\nleak:libdrm\nleak:libxcb\nleak:libEGL\nleak:libSDL2\nleak:libfreetype\nleak:libpng\nleak:libharfbuzz\nleak:dl_open\n' > "$T/lsan.supp"
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
@@ -20,14 +26,26 @@ fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 run() {
     local name=$1 wh=$2 body=$3; shift 3
     local d=$T/$name
-    rm -rf "$d"; mkdir -p "$d"
+    rm -rf "$d"; mkdir -p "$d/data/games/sm64"
     printf '%s\n' "$body" > "$d/script.txt"
-    local rc=0
-    env PIDEN_FAKE=1 PIDEN_HOME="$ROOT" PIDENCTL="$ROOT/tools/fake-pidenctl" \
+    # a stand-in for the sm64 program: makes the game "ready" for the real pidenctl
+    case ${BINMODE:-sleep} in
+    fail)   printf '#!/bin/sh\necho "boom: cannot open display" >&2\nexit 3\n' ;;
+    ignore) printf '#!/bin/sh\ntrap "" TERM\nexec sleep ${FAKE_RUN_SECONDS:-60}\n' ;;
+    *)      printf '#!/bin/sh\nexec sleep ${FAKE_RUN_SECONDS:-60}\n' ;;
+    esac > "$d/data/games/sm64/sm64.us.arm64"
+    chmod +x "$d/data/games/sm64/sm64.us.arm64"
+    local rc=0 try
+    for try in 1 2; do   # a second try only if the X server vanished (parallel xvfb-run on a shared machine)
+        rc=0
+    env PIDEN_FAKE=1 PIDEN_HOME="$ROOT" PIDENCTL="${PIDENCTL:-$ROOT/bin/pidenctl}" ASAN_OPTIONS=detect_leaks=1:abort_on_error=0 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 LSAN_OPTIONS=suppressions=$T/lsan.supp \
         PIDEN_CONFIG="$d/cfg" PIDEN_DATA="$d/data" PIDEN_RUN="$d/run" T="$d" TOP="$T" OUT="$OUT" \
         SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy FAKE_SPEED=0 "$@" \
         timeout 120 xvfb-run -a -s "-screen 0 ${wh}x24" \
-        "$ROOT/bin/piden-ui" --windowed "$wh" --script "$d/script.txt" > "$d/out.log" 2>&1 || rc=$?
+        "$UI_BIN" --windowed "$wh" --script "$d/script.txt" > "$d/out.log" 2>&1 || rc=$?
+        grep -q "X connection to .* broken\|XIO:\|Xvfb failed\|Cannot open display" "$d/out.log" && [ $rc -ne 0 ] || break
+        echo "$name: X server problem, retrying"
+    done
     if [ $rc -ne 0 ]; then fail "$name exited with $rc"; sed 's/^/    /' "$d/out.log" | tail -15; fi
     for f in "$OUT"/*.bmp; do
         [ -e "$f" ] || continue
@@ -40,7 +58,7 @@ run() {
 
 # ---- 1. walk: home, game pages, mods, settings --------------------------------------------------
 run walk 1280x720 '
-wait 700
+wait 800
 shot $OUT/01-home.bmp
 pad a
 wait 500
@@ -51,6 +69,15 @@ pad a
 wait 500
 expect Picture size
 shot $OUT/03-picture-size.bmp
+pad up 12
+wait 300
+shot $OUT/03b-picture-pixels-focus.bmp
+pad right
+wait 400
+shot $OUT/03c-picture-sharp.bmp
+pad left
+wait 300
+pad down
 pad b
 wait 300
 pad down
@@ -58,7 +85,20 @@ pad a
 wait 400
 expect Modifications
 shot $OUT/04-mods.bmp
+pad down 3
+wait 300
+shot $OUT/04b-mods-scrolled.bmp
+sh $PIDENCTL mod sm64 skip_intro on
+sh $PIDENCTL set sm64 res 960x540
+fifo reload
+wait 800
+shot $OUT/04c-mods-after-reload.bmp
 pad b
+wait 400
+sh $PIDENCTL set sm64 res 1280x720
+fifo reload
+wait 800
+shot $OUT/04d-game-after-reload.bmp
 pad b
 wait 300
 pad right
@@ -69,14 +109,7 @@ expect GoldenEye
 shot $OUT/05-game-need-rom.bmp
 pad b
 wait 300
-pad right
-wait 500
-pad a
-wait 600
-shot $OUT/06-game-need-build.bmp
-pad b
-wait 300
-pad right 2
+pad y
 wait 500
 pad a
 wait 500
@@ -102,6 +135,22 @@ expect Controllers
 shot $OUT/10-controllers.bmp
 quit
 '
+
+# need-build and the build progress only exist in the fake backend (no ROM, no toolchain here)
+run need-build 1280x720 '
+wait 800
+pad right 2
+wait 500
+pad a
+wait 600
+shot $OUT/06-game-need-build.bmp
+pad a
+wait 900
+shot $OUT/06b-building.bmp
+wait 4500
+shot $OUT/06c-built.bmp
+quit
+' PIDENCTL="$ROOT/tools/fake-pidenctl" FAKE_SPEED=1
 
 # ---- 2. fifo launch + SIGUSR1 return --------------------------------------------------------------
 # While a game runs SDL is shut down and the script is paused, so a background watcher sends SIGUSR1
@@ -151,9 +200,8 @@ shot $OUT/21-after-game.bmp
 quit
 ' FAKE_RUN_SECONDS=2
 
-run kill 1280x720 '
+BINMODE=ignore run kill 1280x720 '
 wait 700
-sh mkdir -p $T/cfg && touch $T/cfg/fake-run-ignore-term
 sh $TOP/watch.sh $PIDEN_RUN $T/usr1k USR1 &
 fifo launch sm64
 waitfile $T/usr1k sent 20000
@@ -163,9 +211,8 @@ quit
 pgrep -f "sleep 60" >/dev/null && fail "kill: a fake game process survived"
 
 # ---- 4. game that fails fast shows the log tail ------------------------------------------------------
-run failfast 1280x720 '
+BINMODE=fail run failfast 1280x720 '
 wait 700
-sh mkdir -p $T/cfg && touch $T/cfg/fake-run-fail
 pad a
 wait 400
 pad a
@@ -205,7 +252,7 @@ pad a
 wait 400
 shot $OUT/32-no-games-a.bmp
 quit
-' FAKE_NO_GAMES=1
+' FAKE_NO_GAMES=1 PIDENCTL="$ROOT/tools/fake-pidenctl"
 
 # ---- 7. layouts: 4:3 and 1080p ----------------------------------------------------------------------
 run ar43 1024x768 '

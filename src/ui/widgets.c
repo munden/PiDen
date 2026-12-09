@@ -135,7 +135,7 @@ void list_draw(List *l, int x, int y, int w, int h) {
         int ry = y + cy - off;
         cy += ih + gap;
         if (ry + ih < y - 4 || ry > y + h + 4) continue;
-        int sel = (i == l->sel);
+        int sel = (i == l->sel) && !l->hide_sel;
         if (it->kind == LK_HEADER) {
             gfx_text(F_SMALL, it->label, x + 8, ry + 22, C_ACCENT, AL_LEFT, w - 16);
             gfx_fill(x + 8, ry + 46, w - 16, 1, RGBA(62, 73, 96, 160));
@@ -186,7 +186,10 @@ void list_draw(List *l, int x, int y, int w, int h) {
         gfx_text(F_MED, it->label, x + 26, ly, fg, AL_LEFT, lw);
         if (it->desc[0]) {
             int dw = desc_w(it, w);
-            gfx_clip(x + 26, ly + th1 + 2, dw, th2 * dl + 2);
+            int c0 = ly + th1 + 2, c1 = c0 + th2 * dl + 2;
+            if (c0 < y - 6) c0 = y - 6;
+            if (c1 > y + h + 6) c1 = y + h + 6;
+            gfx_clip(x + 26, c0, dw, c1 > c0 ? c1 - c0 : 0);
             gfx_wrap(F_SMALL, it->desc, x + 26, ly + th1 + 2, dw, C_DIM);
             gfx_clip(x - 10, y - 6, w + 20, h + 12);
         }
@@ -404,13 +407,11 @@ void draw_topbar(void) {
     if (gfx_icon("gamepad", rx, cy - 18, 36, pc) != 0) icon_pad(rx - 4, cy, pc);
     rx -= 30;
 
+    /* assets/icons/bluetooth.png reads as a broadcast symbol next to the Wi-Fi bars, so BT stays a text pill */
     Col bc = g_net.bt_powered ? C_ACCENT : C_FAINT;
-    rx -= 30;
-    if (gfx_icon("bluetooth", rx, cy - 15, 30, bc) != 0) {
-        gfx_rrect(rx - 16, cy - 14, 46, 28, 14, g_net.bt_powered ? C_ACCENT_D : RGBA(255, 255, 255, 14));
-        gfx_text(F_SMALL, "BT", rx + 7, cy - gfx_text_h(F_SMALL) / 2, bc, AL_CENTER, 0);
-    }
-    rx -= 30;
+    gfx_rrect(rx - 46, cy - 14, 46, 28, 14, g_net.bt_powered ? C_ACCENT_D : RGBA(255, 255, 255, 14));
+    gfx_text(F_SMALL, "BT", rx - 23, cy - gfx_text_h(F_SMALL) / 2, bc, AL_CENTER, 0);
+    rx -= 46 + 30;
 
     int connected = strcmp(g_net.wifi_state, "connected") == 0;
     const char *label = connected ? (g_net.ip[0] ? g_net.ip : g_net.ssid)

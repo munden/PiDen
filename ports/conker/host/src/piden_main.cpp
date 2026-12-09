@@ -99,10 +99,10 @@ namespace {
 }
 
 ultramodern::input::connected_device_info_t conker::get_connected_device_info(int controller_num) {
-    if (controller_num == 0) return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
+    if (controller_num == 0) return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
 #if defined(CONKER_HAVE_BRIDGE)
     if (controller_num > 0 && controller_num < PDB_MAX_PLAYERS && controller_num < pdb_num_players())
-        return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
+        return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
 #endif
     return { ultramodern::input::Device::None, ultramodern::input::Pak::None };
 }

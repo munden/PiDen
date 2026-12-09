@@ -23,6 +23,7 @@
 #include <PR/ultratypes.h>
 #include <PR/gbi.h>
 
+#include "port_math.h"   /* real math decls (tan, atan) */
 #include "platform.h"
 #include "system.h"
 #include "config.h"
@@ -141,8 +142,30 @@ f32 portFovScale = 1.0f;
  * `lvlGetCurrentStageToLoad() != LEVELID_TITLE` guard -- the front end's
  * fixed-FOV 3D must not be touched. 1.0f/identity at FovScale=100 (default),
  * bit-for-bit no-op. */
+/* PiDen: Video.WideFov (default on). The game projects for 4:3 and the fast3d layer maps that picture onto the whole
+ * window, so on a wider shape (a 426x240 render size, a 16:9 screen) the same horizontal angle would be kept and the
+ * top and bottom of the picture cut off. Scaling tan(fovy/2) by (window aspect / 4:3) restores the vertical angle
+ * and widens the horizontal one instead (hor+), undistorted. Gameplay only (the front end is authored for its own
+ * shape), and the frustum-cull planes get the same value through frCullFovY(). */
+static s32 cfgWideFov = 1;
+extern float gfx_get_render_aspect(void);
+static f32 portWideFovFactor(void)
+{
+    if (!cfgWideFov) return 1.0f;
+    float a = gfx_get_render_aspect();
+    return a > (4.0f / 3.0f) + 0.01f ? a / (4.0f / 3.0f) : 1.0f;
+}
+
 f32 portScaleFovY(f32 fovy, s32 isTitleScreen)
 {
+    if (!isTitleScreen) {
+        float k = portWideFovFactor();
+        if (k != 1.0f) {
+            double t = tan((double)fovy * 3.14159265358979 / 360.0) * (double)k;
+            fovy = (f32)(2.0 * atan(t) * 180.0 / 3.14159265358979);
+            if (fovy > 160.0f) { fovy = 160.0f; }
+        }
+    }
     if (!isTitleScreen && portFovScale > 0.4f && portFovScale < 2.01f && portFovScale != 1.0f) {
         fovy *= portFovScale;
         if (fovy > 160.0f) { fovy = 160.0f; }
@@ -225,6 +248,7 @@ f32 portLodDistanceMultiplier(void)
 PD_CONSTRUCTOR static void videoConfigInit(void)
 {
     configRegisterFloat("Game.ScreenShakeIntensity", &portScreenShakeScale, 0.0f, 10.0f);
+    configRegisterInt("Video.WideFov", &cfgWideFov, 0, 1);
 #if defined(DAM_ONLY_LAB)
     configRegisterInt("Debug.PerfHUD", &cfgPerfHud, 0, 1);
 #endif

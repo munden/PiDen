@@ -103,7 +103,7 @@ typedef struct {
 } LItem;
 typedef struct {
     LItem *it;
-    int n, cap, sel, placed;
+    int n, cap, sel, placed, hide_sel;
     float scroll;
     int rowh;
 } List;

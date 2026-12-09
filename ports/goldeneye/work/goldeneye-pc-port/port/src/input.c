@@ -81,6 +81,21 @@
 #include "input.h"
 #include "optionsoverlay.h"
 #include "pigames.h"
+#include "pidenglue.h"
+
+/* the bridge's HELD bits (docs/ARCHITECTURE.md, remote channel) */
+#define PG_BTN_A      1
+#define PG_BTN_B      2
+#define PG_BTN_X      4
+#define PG_BTN_Y      8
+#define PG_BTN_LB     16
+#define PG_BTN_RB     32
+#define PG_BTN_BACK   64
+#define PG_BTN_START  128
+#define PG_BTN_UP     256
+#define PG_BTN_DOWN   512
+#define PG_BTN_LEFT   1024
+#define PG_BTN_RIGHT  2048
 /* D194 absolute aim: read-only access to the live camera (struct player).
  * Game header pulled in through the same shim path every other compiled game
  * file uses; we only READ vv_theta/vv_verta/speedtheta/speedverta/aspect. */
@@ -176,6 +191,7 @@ extern s32 lvlGetCurrentStageToLoad(void);
 #define MENU_POINTER_GAIN  1.5
 #define TRIG_THRESHOLD     (30 * 256)
 #define RSTICK_THRESHOLD   0x4000
+#define PAD_MOVE_THRESHOLD 32     /* dual stick: the shaped stick (-80..80) past this steps / strafes */
 /* Mouse-look tuning. GE's aim model is mode-dependent (bondview2.c
  * bondviewProcessInput):
  *   - Hipfire (!insightaimmode): yaw = analog stick-X ("natural turn"),
@@ -274,7 +290,6 @@ static void applyCursorVisibility(void);
 static int numControllers = 1;
 static int connectedMask   = 0x1;   /* controller 0 always present */
 
-static SDL_GameController *pads[MAX_PADS];
 static int padShoulderPrev[MAX_PADS];   /* LB/RB edge state for weapon cycling */
 static int padSelectPrev[MAX_PADS];     /* Select (BACK) edge per slot: overlay toggle */
 static SDL_mutex *padMx;                /* guards pads[] vs. rescans (recursive) */
@@ -371,6 +386,19 @@ static int s_centreClearTicks = 0;
 static int    s_absAimSuspend = 0;
 
 static int aimAbsCompute(double dxPx, double dyPx, int *outSx, int *outSy);  /* D194 */
+/* Input.PadScheme (controllers; the keyboard and mouse keep their own scheme):
+ *   0 dual   modern dual stick (default, GE's own 1.2 "Solitaire" style): the N64 stick action (bindings.ini
+ *            stick_x/stick_y, default the left stick) moves and strafes, the physical right stick looks, the N64
+ *            actions Z (fire), R (aim), A, B, Start come from bindings.ini; C-left / C-right are previous / next
+ *            weapon. PiDen's built-in default bindings plus games/goldeneye/bindings.default give a PS5 / Xbox
+ *            pad: RT fire, LT aim, A use, B/X reload-crouch, LB / RB previous / next weapon, Back = this
+ *            game's options overlay.
+ *   1 n64    the N64 controller as bound, nothing synthesised: GE's classic 1.1 style (stick moves and turns,
+ *            C-buttons look and strafe; with the default bindings the right stick is C-up/down/left/right). It
+ *            switches keyboard and mouse to the classic 1.1 path as well (Input.NaturalPitch is ignored). */
+enum { PADSCHEME_DUAL = 0, PADSCHEME_N64 = 1 };
+static int padScheme = PADSCHEME_DUAL;
+static int solitaireOn(void);
 static int naturalPitchMode = 1;    /* D194/D238: 1 = force GE's own 1.2/SOLITARE
                                       * control style for continuous analog pitch;
                                       * 0 = legacy 1.1/HONEY + D166 digital pulse. */
@@ -420,150 +448,50 @@ static int    lastMenuMouseX = -1, lastMenuMouseY = -1;  /* WI-2: last abs curso
 
 /* ---- pi-games: every connected pad plays, hot-plugged, ~1 s rescan ------ */
 
-static SDL_JoystickID rejectedIds[16];
 #define pgAbs(v) ((v) < 0 ? -(v) : (v))
-static int            rejectedN, rejectedPos;
 static SDL_atomic_t   rescanReq;
 
-static int nameHas(const char *h, const char *n)
-{
-    size_t l = strlen(n);
-    for (; *h; h++) if (!SDL_strncasecmp(h, n, l)) return 1;
-    return 0;
-}
+/* Pad slots. The bridge (bridge/piden_bridge.c) opens every controller (hot-plug, generic mapping for pads SDL
+ * does not know, bindings.ini) and serves the web remote's virtual pads; slot N is the Nth connected pad. Nothing
+ * here opens a controller. */
+typedef struct {
+    unsigned held;               /* physical buttons, bridge HELD bits (PG_BTN_*) */
+    int lx, ly, rx, ry, lt, rt;  /* physical axes, SDL ranges (-32768..32767, triggers 0..32767; y down) */
+    unsigned n64;                /* the N64 buttons after bindings.ini (GE_CONT_*) */
+    int sx, sy;                  /* the N64 stick after bindings.ini, -80..80, +y up (default: left stick) */
+    int ex, ey;                  /* the physical right stick, -80..80, +y up, dead zone applied */
+} PadState;
 
-/* A joystick SDL has no mapping for: the common Linux layouts, by button
- * count (same rule as pi-games' sdk/pg_padinfo.c and sm64pi's generic_map). */
-static int padGenericMap(int idx, const char *name)
-{
-    SDL_Joystick *js = SDL_JoystickOpen(idx);
-    if (!js) return 0;
-    int ax = SDL_JoystickNumAxes(js), bt = SDL_JoystickNumButtons(js), ht = SDL_JoystickNumHats(js);
-    Uint16 vendor = SDL_JoystickGetVendor(js);
-    SDL_JoystickClose(js);
-    if (ax < 2 || bt < 4) return 0;
-    char guid[33], nm[48], map[640];
-    SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(idx), guid, sizeof guid);
-    size_t k = 0;
-    for (const char *p = name; *p && k + 1 < sizeof nm; p++) nm[k++] = (*p == ',' || (unsigned char)*p < 32) ? ' ' : *p;
-    nm[k] = 0;
-    int n = snprintf(map, sizeof map, "%s,%s,platform:%s", guid, nm, SDL_GetPlatform());
-#define ADD(str) n += snprintf(map + n, sizeof map - (size_t)n, "%s", str)
-    if (bt >= 15) {
-        ADD(",a:b0,b:b1,x:b3,y:b4,leftshoulder:b6,rightshoulder:b7,back:b10,start:b11,guide:b12,leftstick:b13,rightstick:b14");
-        if (ax >= 6 && vendor == 0x054c) ADD(",leftx:a0,lefty:a1,rightx:a2,righty:a5,lefttrigger:a3,righttrigger:a4");
-        else if (ax >= 6) ADD(",leftx:a0,lefty:a1,rightx:a3,righty:a4,lefttrigger:a2,righttrigger:a5");
-        else { ADD(",leftx:a0,lefty:a1,lefttrigger:b8,righttrigger:b9"); if (ax >= 4) ADD(",rightx:a2,righty:a3"); }
-    } else {
-        ADD(",a:b0,b:b1,x:b2,y:b3");
-        if (bt >= 6) ADD(",leftshoulder:b4,rightshoulder:b5");
-        if (bt >= 8) ADD(",back:b6,start:b7");
-        if (bt >= 9) ADD(",guide:b8");
-        if (bt >= 11) ADD(",leftstick:b9,rightstick:b10");
-        ADD(",leftx:a0,lefty:a1");
-        if (ax >= 6) ADD(",lefttrigger:a2,rightx:a3,righty:a4,righttrigger:a5");
-        else if (ax >= 4) ADD(",rightx:a2,righty:a3");
-    }
-    if (ht >= 1) ADD(",dpup:h0.1,dpdown:h0.4,dpleft:h0.8,dpright:h0.2");
-    ADD(",");
-#undef ADD
-    if (SDL_GameControllerAddMapping(map) < 0) return 0;
-    sysLogPrintf(LOG_NOTE, "input: '%s' is not in SDL's controller database: generic mapping (%d axes, %d buttons, %d hats)",
-                 name, ax, bt, ht);
-    return SDL_IsGameController(idx) == SDL_TRUE;
-}
-
-/* Close pads that went away, open every new acceptable one into the first free
- * slot (slots never shift, so a player keeps their pad). Game thread / init. */
 static void inputOpenPads(void)
 {
-    SDL_LockMutex(padMx);
-    for (int i = 0; i < MAX_PADS; ++i) {
-        if (pads[i] && !SDL_GameControllerGetAttached(pads[i])) {
-            sysLogPrintf(LOG_NOTE, "input: controller %d disconnected", i);
-            SDL_GameControllerClose(pads[i]);
-            pads[i] = NULL;
-        }
-    }
-    int n = SDL_NumJoysticks();
-    for (int idx = 0; idx < n; ++idx) {
-        SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(idx);
-        int known = id < 0;
-        for (int i = 0; i < MAX_PADS && !known; ++i)
-            if (pads[i] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])) == id) known = 1;
-        for (int i = 0; i < rejectedN && !known; ++i)
-            if (rejectedIds[i] == id) known = 1;
-        if (known) continue;
-        const char *nm = SDL_JoystickNameForIndex(idx);
-        char name[64];
-        snprintf(name, sizeof name, "%s", nm && nm[0] ? nm : "Controller");
-        /* the touch frame / sensors can show up as joysticks: never pads */
-        int bad = nameHas(name, "touch") || nameHas(name, "motion sensor") || nameHas(name, "accelerometer") ||
-                  nameHas(name, "gyro") || nameHas(name, "digitizer");
-        int slot = -1;
-        for (int i = 0; i < MAX_PADS; ++i) if (!pads[i]) { slot = i; break; }
-        if (!bad && slot < 0) break;                      /* all four slots busy: retry later */
-        if (bad || (!SDL_IsGameController(idx) && !padGenericMap(idx, name)) ||
-            !(pads[slot] = SDL_GameControllerOpen(idx))) {
-            rejectedIds[rejectedPos++ % 16] = id;   /* ring: remember the last 16 refused instances */
-            if (rejectedN < 16) rejectedN++;
-            continue;
-        }
-        sysLogPrintf(LOG_NOTE, "input: opened gamepad '%s' as controller %d", name, slot);
-    }
     int mask = 0x1;                                       /* keyboard/mouse: controller 0 always present */
-    for (int i = 0; i < MAX_PADS; ++i) if (pads[i]) mask |= 1 << i;
-    mask |= pigamesRemoteMask();                          /* web-remote virtual pads occupy their slot */
+    for (int i = 0; i < MAX_PADS; ++i) {
+        PidenPad p;
+        pidenPadRead(i, &p);
+        if (p.connected) mask |= 1 << i;
+    }
+    if (mask != connectedMask) sysLogPrintf(LOG_NOTE, "input: controller mask 0x%x", mask);
     connectedMask = mask;
     numControllers = 1;
     for (int i = 1; i < MAX_PADS; ++i) if (mask & (1 << i)) numControllers = i + 1;
-    SDL_UnlockMutex(padMx);
 }
 
-/* Pad state in the pi-games bit layout, for one slot: the real pad ORed with
- * the web-remote virtual pad of the same slot. */
-typedef struct { unsigned held; int lx, ly, rx, ry, lt, rt; } PadState;
-
+/* Pad `slot` through the bridge. Returns 1 when a pad (or the web remote's virtual pad) feeds the slot. */
 static int padRead(int slot, PadState *ps)
 {
-    int have = 0;
+    PidenPad p;
     memset(ps, 0, sizeof *ps);
-    SDL_LockMutex(padMx);
-    SDL_GameController *g = pads[slot];
-    if (g) {
-        static const struct { SDL_GameControllerButton b; unsigned bit; } map[] = {
-            { SDL_CONTROLLER_BUTTON_A, PG_BTN_A }, { SDL_CONTROLLER_BUTTON_B, PG_BTN_B },
-            { SDL_CONTROLLER_BUTTON_X, PG_BTN_X }, { SDL_CONTROLLER_BUTTON_Y, PG_BTN_Y },
-            { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, PG_BTN_LB }, { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, PG_BTN_RB },
-            { SDL_CONTROLLER_BUTTON_BACK, PG_BTN_BACK }, { SDL_CONTROLLER_BUTTON_START, PG_BTN_START },
-            { SDL_CONTROLLER_BUTTON_DPAD_UP, PG_BTN_UP }, { SDL_CONTROLLER_BUTTON_DPAD_DOWN, PG_BTN_DOWN },
-            { SDL_CONTROLLER_BUTTON_DPAD_LEFT, PG_BTN_LEFT }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, PG_BTN_RIGHT },
-        };
-        for (size_t k = 0; k < sizeof map / sizeof map[0]; k++)
-            if (SDL_GameControllerGetButton(g, map[k].b)) ps->held |= map[k].bit;
-        ps->lx = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTX);
-        ps->ly = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTY);
-        ps->rx = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTX);
-        ps->ry = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTY);
-        ps->lt = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
-        ps->rt = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
-        have = 1;
-    }
-    SDL_UnlockMutex(padMx);
-    PgRemotePad rp;
-    if (pigamesRemotePad(slot, &rp)) {
-        int v[6];
-        for (int k = 0; k < 6; k++) v[k] = (int)(rp.ax[k] * 32767.0f);
-        ps->held |= rp.held;
-        #define BIGGER(a, b) (pgAbs(b) > pgAbs(a) ? (b) : (a))
-        ps->lx = BIGGER(ps->lx, v[0]); ps->ly = BIGGER(ps->ly, v[1]);
-        ps->rx = BIGGER(ps->rx, v[2]); ps->ry = BIGGER(ps->ry, v[3]);
-        #undef BIGGER
-        if (v[4] > ps->lt) ps->lt = v[4];
-        if (v[5] > ps->rt) ps->rt = v[5];
-        have = 1;
-    }
-    return have;
+    pidenPadRead(slot, &p);
+    if (!p.connected) return 0;
+    ps->held = p.held;
+    ps->lt = p.lt * 129;                                  /* 0..255 -> 0..32895 */
+    ps->rt = p.rt * 129;
+    ps->n64 = p.buttons;
+    ps->sx = p.stick_x; ps->sy = p.stick_y;
+    ps->ex = p.ext_x;   ps->ey = p.ext_y;
+    ps->lx = p.stick_x * 409; ps->ly = -p.stick_y * 409;  /* the overlay's navigation reads these (shaped stick) */
+    ps->rx = p.ext_x * 409;   ps->ry = -p.ext_y * 409;
+    return 1;
 }
 
 /* "Every connected controller plays". Solo (no stage, or a stage with fewer
@@ -711,21 +639,8 @@ static void inputRebuildBinds(void);   /* D214; defined below with keyDown() */
 int inputInit(void)
 {
     if (!padMx) padMx = SDL_CreateMutex();
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   /* before the joystick subsystem starts */
-    if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER)) {
-        if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
-            sysLogPrintf(LOG_WARNING, "input: SDL_INIT_GAMECONTROLLER failed: %s",
-                         SDL_GetError());
-        }
-    }
-
-    {
-        const char *mp = getenv("SDL_GAMECONTROLLERCONFIG_FILE");   /* pi-games' controller db */
-        if (mp && *mp) SDL_GameControllerAddMappingsFromFile(mp);
-    }
-    for (int i = 0; i < MAX_PADS; ++i) {
-        pads[i] = NULL;
-    }
+    /* Controllers belong to the PiDen bridge (pigamesInit ran before this); it also loaded the controller database. */
+    pidenFreeRightStick(padScheme == PADSCHEME_DUAL);   /* dual stick: the right stick looks, it presses no C button */
     inputOpenPads();
 
     inputRebuildBinds();   /* D214: parse [Bind] now that configLoad() has run */
@@ -756,17 +671,6 @@ int inputInit(void)
 
 void inputDestroy(void)
 {
-    SDL_LockMutex(padMx);
-    for (int i = 0; i < MAX_PADS; ++i) {
-        if (pads[i]) {
-            SDL_GameControllerClose(pads[i]);
-            pads[i] = NULL;
-        }
-    }
-    SDL_UnlockMutex(padMx);
-    if (SDL_WasInit(SDL_INIT_GAMECONTROLLER)) {
-        SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
-    }
 }
 
 /* Poll once per controller-read: refresh SDL device state and integrate the
@@ -775,9 +679,8 @@ void inputUpdate(void)
 {
     SDL_GameControllerUpdate();
 
-    /* Hotplug: rescan about once a second (and when an SDL device event asked
-     * for it) -- on this thread, so pads[] is only ever closed by its user.
-     * The remote's virtual pads also feed connectedMask, so refresh it too. */
+    /* Hot-plug is the bridge's job; here only the controller mask follows it (about once a second, and when a
+     * device event came in). The bridge also times the Start+Back / Guide leave gesture. */
     {
         static Uint32 nextScan;
         Uint32 now = SDL_GetTicks();
@@ -785,13 +688,6 @@ void inputUpdate(void)
             nextScan = now + 1000;
             inputOpenPads();
         }
-        /* Start+Back on any controller (real or remote): the host pump times 2 s. */
-        int leave = 0;
-        for (int i = 0; i < MAX_PADS; ++i) {
-            PadState ps;
-            if (padRead(i, &ps) && (ps.held & (PG_BTN_START | PG_BTN_BACK)) == (PG_BTN_START | PG_BTN_BACK)) leave = 1;
-        }
-        pigamesNotePadLeaveHeld(leave);
     }
 
     if (!mouseEnabled || !mouseGrabbed) {
@@ -805,21 +701,6 @@ void inputUpdate(void)
      * in case inputUpdate() is polled more than once between pad reads. */
     mouseDX += dx;
     mouseDY += dy;
-}
-
-static int scaleAxis(int v)
-{
-    int dz = padDeadzone;
-    if (dz < 0) dz = 0;
-    if (dz > 30000) dz = 30000;
-    if (v > -dz && v < dz) {
-        return 0;
-    }
-    if (v < 0) v += dz; else v -= dz;
-    int out = (int)((long)v * STICK_MAX / (32767 - dz));
-    if (out >  STICK_MAX) out =  STICK_MAX;
-    if (out < -STICK_MAX) out = -STICK_MAX;
-    return out;
 }
 
 static int keyDown(const Uint8 *ks, SDL_Scancode sc)
@@ -904,6 +785,12 @@ static int actHeld(const Uint8 *ks, int act)
     return 0;
 }
 
+/* The game's own 1.2 "Solitaire" control style is on: keyboard, mouse and (dual scheme) pads use it. */
+static int solitaireOn(void)
+{
+    return naturalPitchMode && padScheme == PADSCHEME_DUAL;
+}
+
 /* Fill button mask + stick for controller idx. Returns the 16-bit mask. */
 unsigned inputComputePad(int idx, signed char *stick_x, signed char *stick_y)
 {
@@ -914,9 +801,20 @@ unsigned inputComputePad(int idx, signed char *stick_x, signed char *stick_y)
      * see options.c cur_player_set_control_type), and re-asserts itself if
      * anything else ever calls the setter (menu, save load) in between. */
     if (idx == 0 && g_CurrentPlayer != NULL) {
-        int wantSolitare = naturalPitchMode ? CONTROLLER_CONFIG_SOLITARE_ : CONTROLLER_CONFIG_HONEY_;
+        int wantSolitare = solitaireOn() ? CONTROLLER_CONFIG_SOLITARE_ : CONTROLLER_CONFIG_HONEY_;
         if (cur_player_get_control_type() != wantSolitare) {
             cur_player_set_control_type(wantSolitare);
+        }
+    } else if (idx > 0 && idx < MAX_PADS && g_playerPointers[idx] != NULL) {
+        /* split-screen players 2-4: the same style, written on their own player (cur_player_set_control_type only
+         * reaches the current player) */
+        struct player *pl = g_playerPointers[idx];
+        int want = solitaireOn() ? CONTROLLER_CONFIG_SOLITARE_ : CONTROLLER_CONFIG_HONEY_;
+        if (pl->cur_player_control_type_0 != want) {
+            pl->cur_player_control_type_0 = want;
+            pl->cur_player_control_type_1 = want;
+            pl->cur_player_control_type_2 = (float)want;
+            pl->has_set_control_type_data = TRUE;
         }
     }
 
@@ -989,7 +887,7 @@ unsigned inputComputePad(int idx, signed char *stick_x, signed char *stick_y)
          * because the stick's Y axis is what carries continuous analog
          * pitch there instead. Strafe and turn are unchanged -- both
          * schemes read them the same way. */
-        if (naturalPitchMode) {
+        if (solitaireOn()) {
             if (actHeld(ks, IA_FORWARD)) button |= GE_CONT_E;   /* C-up = forward   */
             if (actHeld(ks, IA_BACK))    button |= GE_CONT_D;   /* C-down = back    */
         } else {
@@ -1238,7 +1136,7 @@ unsigned inputComputePad(int idx, signed char *stick_x, signed char *stick_y)
                      * legacy path, so skip both branches here. */
                 } else {
                 sx += (int)(hipEdx * hipSens * MOUSE_TURN_GAIN);
-                if (naturalPitchMode) {
+                if (solitaireOn()) {
                     /* D194/D238: SOLITARE gives hipfire pitch the same
                      * continuous analog stick treatment as yaw -- same
                      * formula as the sx line above, so X and Y are, by
@@ -1281,99 +1179,50 @@ unsigned inputComputePad(int idx, signed char *stick_x, signed char *stick_y)
     }
 
     /* ---- gamepads ----
-     * Slot `idx`'s own pad (real and/or web-remote). In solo play / the front
-     * end controller 0 also takes pads 1-3 (merged: buttons ORed, the larger
-     * stick deflection wins), so every connected pad plays. */
+     * Slot `idx`'s own pad (real and/or web-remote), read through the bridge so bindings.ini applies. In solo play
+     * / the front end controller 0 also takes pads 1-3 (merged: buttons ORed, the larger stick deflection wins),
+     * so every connected pad plays. The two schemes are described at Input.PadScheme above. */
     {
         const int last = (idx == 0 && padsMergeIntoFirst()) ? MAX_PADS - 1 : idx;
         for (int slot = idx; slot <= last; slot++) {
         PadState ps;
         if (!padRead(slot, &ps)) continue;
         const int merged = (slot != idx);
-        /* assign an axis value: own slot overrides when nonzero (as before);
-         * merged slots only when more deflected */
 #define SETAX(v, cur) do { int _v = (v); if (_v && (!merged || pgAbs(_v) > pgAbs(cur))) (cur) = _v; } while (0)
-        int lx = ps.lx, ly = ps.ly, rx = ps.rx, ry = ps.ry;
 
-        /* D282: front-end menus (main menu, file select, mission-select map)
-         * share this same stick_x/stick_y channel with in-game look/movement.
-         * naturalPitchMode (SOLITARE, default-on) routes that channel to the
-         * RIGHT stick for continuous look -- fine in a level, unintuitive in
-         * a menu, where the left stick is the expected primary-navigation
-         * input on a modern pad/Deck (matches the F10 overlay's own
-         * left-stick nav, optionsoverlay.c). Outside a running stage, always
-         * source stick_x/stick_y from the left stick, regardless of
-         * naturalPitchMode -- a menu-context input remap only, no game-logic
-         * change and no effect on in-level control feel. */
-        int padMenuMode = (current_menu != GE_MENU_RUN_STAGE &&
-                           current_menu != GE_MENU_INVALID);
+        /* Front-end menus share the stick channel with in-game look/movement: outside a running stage the N64
+         * stick action (default: left stick) always drives it and every N64 button passes as bound. */
+        const int padMenuMode = (current_menu != GE_MENU_RUN_STAGE &&
+                                 current_menu != GE_MENU_INVALID);
 
-        if (padMenuMode) {
-            SETAX(scaleAxis(lx), sx);
-            SETAX(-scaleAxis(ly), sy);     /* SDL up = negative -> N64 up = positive */
-        } else if (naturalPitchMode) {
-            /* D194/D238: SOLITARE swaps stick roles -- left stick becomes
-             * digital-step movement (same analog-for-movement tradeoff as
-             * the keyboard remap above), right stick becomes continuous
-             * natural look (replacing its old digital-C-button emulation),
-             * matching how the mouse now drives look continuously too. */
-            if (ly < -RSTICK_THRESHOLD) button |= GE_CONT_E;   /* stick up = forward */
-            if (ly >  RSTICK_THRESHOLD) button |= GE_CONT_D;   /* stick down = back  */
-            if (lx < -RSTICK_THRESHOLD) button |= GE_CONT_C;   /* strafe left        */
-            if (lx >  RSTICK_THRESHOLD) button |= GE_CONT_F;   /* strafe right       */
-
-            int rxs = scaleAxis(rx);
-            int rys = -scaleAxis(ry);   /* SDL up = negative -> N64 up = positive */
-            if (padLookInvertY) rys = -rys;
-            SETAX(rxs, sx);
-            SETAX(rys, sy);
+        if (padMenuMode || padScheme == PADSCHEME_N64) {
+            SETAX(ps.sx, sx);
+            SETAX(ps.sy, sy);
+            button |= ps.n64;
+            padShoulderPrev[slot] = 0;
         } else {
-            SETAX(scaleAxis(lx), sx);
-            SETAX(-scaleAxis(ly), sy);     /* SDL up = negative -> N64 up = positive */
+            /* dual stick (GE 1.2 Solitaire: movement on the digital steps, the stick channel is the look) */
+            if (ps.sy >  PAD_MOVE_THRESHOLD) button |= GE_CONT_E;   /* forward   */
+            if (ps.sy < -PAD_MOVE_THRESHOLD) button |= GE_CONT_D;   /* back      */
+            if (ps.sx < -PAD_MOVE_THRESHOLD) button |= GE_CONT_C;   /* strafe L  */
+            if (ps.sx >  PAD_MOVE_THRESHOLD) button |= GE_CONT_F;   /* strafe R  */
+            int ey = padLookInvertY ? -ps.ey : ps.ey;
+            SETAX(ps.ex, sx);
+            SETAX(ey, sy);
 
-            if (padLookInvertY) ry = -ry;
-            if (rx >  RSTICK_THRESHOLD) button |= GE_CONT_F;
-            if (rx < -RSTICK_THRESHOLD) button |= GE_CONT_C;
-            if (ry >  RSTICK_THRESHOLD) button |= GE_CONT_D;
-            if (ry < -RSTICK_THRESHOLD) button |= GE_CONT_E;
+            /* C-left / C-right are the weapon keys: GE cycles on a fresh A edge (forward) or A+Z on the same tick
+             * (backward), one poll long, so holding the key cannot latch the inventory button and block fire. */
+            int nextNow = (ps.n64 & GE_CONT_F) != 0, prevNow = (ps.n64 & GE_CONT_C) != 0;
+            int *prev = &padShoulderPrev[slot];
+            if (nextNow && !(*prev & 1)) button |= GE_CONT_A;
+            if (prevNow && !(*prev & 2)) button |= GE_CONT_A | GE_CONT_G;
+            *prev = (nextNow ? 1 : 0) | (prevNow ? 2 : 0);
+            button |= ps.n64 & ~(unsigned)(GE_CONT_C | GE_CONT_F);
         }
 #undef SETAX
 
-        int trigPt = padTriggerPct * 327;   /* % of the 0..32767 trigger travel */
-        if (ps.rt > trigPt) button |= GE_CONT_G;
-        if (ps.lt > trigPt) button |= GE_CONT_R;
-
-        /* Modern dual-stick layout (Xbox re-release style; the Steam Deck
-         * target). A/X = action/use/reload (the game's context-sensitive A
-         * line), B/Y = crouch, and LB/RB rising edges cycle weapons.
-         * In-game cycling is an A edge (forward) or A+Z held on the same tick
-         * (backward -- bondview2.c weaponForwardOffset/weaponBackOffset, the
-         * same trick the mouse wheel uses above); emit for exactly one poll
-         * so holding RB cannot latch invButtons and block firing. */
-        if (ps.held & (PG_BTN_A | PG_BTN_X)) button |= GE_CONT_A;
-        if (ps.held & (PG_BTN_B | PG_BTN_Y)) button |= GE_CONT_B;
-        {
-            int lbNow = (ps.held & PG_BTN_LB) != 0;
-            int rbNow = (ps.held & PG_BTN_RB) != 0;
-            int *prev = &padShoulderPrev[slot];
-            /* Track edge state in menus too: a shoulder held across the
-             * menu->game transition must not fire a cycle on entry. */
-            if (!padMenuMode) {
-                if (rbNow && !(*prev & 1)) button |= GE_CONT_A;            /* next weapon */
-                if (lbNow && !(*prev & 2)) button |= GE_CONT_A | GE_CONT_G; /* prev weapon */
-            }
-            *prev = (rbNow ? 1 : 0) | (lbNow ? 2 : 0);
-        }
-        if (ps.held & PG_BTN_START) button |= GE_CONT_START;
-        if (ps.held & PG_BTN_UP)    button |= GE_CONT_UP;
-        if (ps.held & PG_BTN_DOWN)  button |= GE_CONT_DOWN;
-        if (ps.held & PG_BTN_LEFT)  button |= GE_CONT_LEFT;
-        if (ps.held & PG_BTN_RIGHT) button |= GE_CONT_RIGHT;
-
-        /* Select (BACK) opens the F10 options overlay -- the gamepad
-         * equivalent of the F10 key for controller-only machines (Steam
-         * Deck). The game never reads BACK, so nothing is withheld.
-         * (Not while Start is down: Start+Back held 2 s leaves the game.) */
+        /* Select (BACK) opens the F10 options overlay -- the gamepad equivalent of the F10 key for controller-only
+         * machines. Physical button, not a binding. (Not while Start is down: Start+Back leaves the game.) */
         if (padBackEdge(slot, &ps)) optionsOverlayToggle();
         }
     }
@@ -1795,6 +1644,7 @@ PD_CONSTRUCTOR static void inputConfigInit(void)
     configRegisterInt("Input.MouseSensitivity", &mouseSensitivity, 1, 500);  /* D238 */
     configRegisterInt("Input.MouseAimCurve", &aimCurveGamma, 50, 400);  /* D194(a), x100 */
     configRegisterInt("Input.NaturalPitch", &naturalPitchMode, 0, 1);  /* D194/D238 */
+    configRegisterInt("Input.PadScheme", &padScheme, 0, 1);   /* 0 dual stick, 1 N64 as bound (see the enum) */
     configRegisterInt("Input.PadDeadzone", &padDeadzone, 0, 30000);
     configRegisterInt("Input.PadTriggerPct", &padTriggerPct, 1, 99);
     configRegisterInt("Input.PadLookInvertY", &padLookInvertY, 0, 1);

@@ -3700,8 +3700,11 @@ static const char* gfx_env2(const char* a, const char* b) {
 
 static void gfx_render_cfg_parse(void) {
     render_cfg = {};
-    const char* e = gfx_env2("PG_RENDER_RES", "GE_RENDER_RES");
-    const char* f = gfx_env2("PG_RENDER_FILTER", "GE_RENDER_FILTER");
+    /* PiDen (docs/ARCHITECTURE.md): PIDEN_RES / PIDEN_FILTER first, then the older PG_* names, then GE_* */
+    const char* e = gfx_env2("PIDEN_RES", "PG_RENDER_RES");
+    if (!e) e = gfx_env2("GE_RENDER_RES", "GE_RENDER_RES");
+    const char* f = gfx_env2("PIDEN_FILTER", "PG_RENDER_FILTER");
+    if (!f) f = gfx_env2("GE_RENDER_FILTER", "GE_RENDER_FILTER");
     render_cfg.nearest = f && (f[0] == 'n' || f[0] == 'N');
     if (!e) return;
     int w = 0, h = 0;
@@ -3741,6 +3744,13 @@ static bool gfx_render_size_for(uint32_t sw, uint32_t sh, uint32_t* rw, uint32_t
         return true;
     }
     return false;
+}
+
+/* The aspect ratio the game is rendered at: the render size's when PIDEN_RES is on, else the window's. video.c uses it
+ * to widen the 3D field of view for shapes wider than 4:3 (portScaleFovY). */
+extern "C" float gfx_get_render_aspect(void) {
+    const float a = gfx_current_dimensions.aspect_ratio;
+    return a > 0.1f ? a : 4.0f / 3.0f;
 }
 
 extern "C" void gfx_get_screen_dimensions(uint32_t* w, uint32_t* h) {

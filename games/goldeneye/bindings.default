@@ -1,0 +1,21 @@
+# GoldenEye's own defaults for the N64 actions of docs/ARCHITECTURE.md ("Bindings"). games/goldeneye/run.sh passes
+# this file as $PIDEN_GAME_BINDINGS; the bridge applies its [default] section on top of PiDen's built-in defaults
+# and below the owner's bindings.ini, so `[default]` and `[goldeneye]` in bindings.ini still win.
+#
+# Meant for the port's dual-stick pad layout (ge007.ini Input.PadScheme = 0, the default):
+#   left stick (stick_x / stick_y) move and strafe      right stick (physical, not a binding) look
+#   z = fire, r = aim, a = use / action, b = reload / crouch, start = pause
+#   cleft / cright = previous / next weapon (the port turns them into the game's weapon-cycle presses)
+# With Input.PadScheme = 1 (the N64 controller as bound) the same file gives: right trigger Z, left trigger R,
+# and the shoulder buttons C-left / C-right; rebind in PiDen's controller settings as you like.
+# The Back button always opens the port's options overlay (a physical button, not an action).
+[default]
+a = pad:a, pad:x
+b = pad:b, pad:y
+z = pad:righttrigger
+r = pad:lefttrigger
+l =
+cup =
+cdown =
+cleft = pad:leftshoulder
+cright = pad:rightshoulder

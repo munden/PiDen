@@ -67,10 +67,10 @@ namespace {
             int w = 0, h = 0;
             int rt = f3d::target_for_origin(origin, &w, &h);
             if (std::getenv("CONKER_TRACE_VI")) {
-                static uint32_t last[6];
-                uint32_t cur[6] = {vi->VI_STATUS_REG, vi->VI_WIDTH_REG, vi->VI_H_START_REG, vi->VI_V_START_REG, vi->VI_X_SCALE_REG, vi->VI_Y_SCALE_REG};
+                static uint32_t last[7];
+                uint32_t cur[7] = {vi->VI_STATUS_REG, vi->VI_WIDTH_REG, vi->VI_H_START_REG, vi->VI_V_START_REG, vi->VI_X_SCALE_REG, origin};
                 if (std::memcmp(cur, last, sizeof(cur))) { std::memcpy(last, cur, sizeof(cur));
-                    std::fprintf(stderr, "[vi] status %08x width %u origin %06x hstart %08x vstart %08x xscale %08x yscale %08x -> rt %d (%dx%d)\n", cur[0], cur[1], origin, cur[2], cur[3], cur[4], cur[5], rt, w, h); }
+                    std::fprintf(stderr, "[vi] status %08x width %u origin %06x hstart %08x vstart %08x xscale %08x yscale %08x -> rt %d (%dx%d)\n", cur[0], cur[1], origin, cur[2], cur[3], cur[4], vi->VI_Y_SCALE_REG, rt, w, h); }
             }
             if (rt >= 0) { last_rt_ = rt; }
             if (rt >= 0) {

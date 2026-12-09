@@ -13,7 +13,13 @@ against real `/dev/input` nodes).
     make            # builds bin/piden-ui (-Wall -Wextra, no warnings)
     make test       # evwatch unit test, then python tests in tests/
     make uitest     # tools/uitest.sh: scripted run under xvfb-run, screenshots in tests/out/ui/*.png
+    make asan       # bin/piden-ui-asan, built with -fsanitize=address,undefined
+    make uitest-asan  # the same UI test with the sanitizer build (leaks and UB fail the run)
     make clean
+
+`uitest` uses the real `bin/pidenctl` with `PIDEN_FAKE=1` and a stand-in `sm64.us.arm64` shell script in a temp
+`PIDEN_DATA` (so sm64 is "ready" and the other games need a ROM). `tools/fake-pidenctl` is used only for what the real
+tool cannot show here: need-build with a build in progress, and zero games.
 
 Needs `libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev`; `uitest` also needs `xvfb-run`, ImageMagick `convert` and
 python3 (fake pidenctl).
@@ -65,6 +71,27 @@ tinted; the cache holds 640 entries (LRU).
 5. Re-initialise SDL, restart the remote reader, `state` = `menu`. If the game died within 3 s with a non-zero
    code (and the user did not ask to leave), the tail of `games/<id>/run.log` is shown in a dialog.
 
+## Look and data handling
+
+- One accent colour, amber `#FFB347` (selection outlines, wordmark, toggles, links, the big IP address). The
+  A/B/X/Y hint dots keep their own colours.
+- Icons come from `assets/icons/*.png` (white, tinted at draw time; `gfx_icon`): Wi-Fi bars `wifi0..4` (`wifi0` and
+  "No network" when not connected) and the controller icon. `bluetooth.png` looks like a broadcast symbol next to the
+  Wi-Fi bars, so Bluetooth stays a small "BT" pill.
+- Home order: `games` is already sorted by pidenctl. If `game ID` exposes an `order` number it is used (then name);
+  without it the given order is kept. `order` is fetched once per id and cached.
+- Home starts on the last selected game, else the first READY game, else the first one; the choice is kept in
+  memory across launches and across reloads (by game id).
+- A game that is not ready shows the `detail` once, then one line on how to supply what is missing with the web
+  address in amber. Without an address the page says to connect Wi-Fi first and offers a "Set up Wi-Fi" row.
+- Home shows a first-run hint while no controller is connected.
+- Picture size: the Smooth / Sharp switch is pinned above the list (Up from the top of the list reaches it); the
+  list has group headers and opens scrolled to the current size.
+- Long option descriptions wrap to at most two lines left of the toggle; the row grows.
+- `reload` on the fifo (or X on Home) re-reads the game list and calls `on_reload` of every open screen (game page,
+  mods, picture size, controls, remote control, about) keeping the selection. Settings, Wi-Fi and Bluetooth screens
+  are not refreshed by it.
+
 ## Remote fifo (`$PIDEN_RUN/in`)
 
 Lines: `in ...` (virtual pad input), `info`, `p`/`P` (pause/resume), `q` (home), `s W` (write `frame.bmp` scaled to
@@ -95,7 +122,7 @@ SIGTERM), `FAKE_RUN_SECONDS`, `FAKE_SPEED=0`, `FAKE_NO_GAMES=1`.
 
 Walk through home, game pages, mods, settings, Wi-Fi, Bluetooth, controllers; `launch sm64` over the fifo starts
 a game and SIGUSR1 returns to the menu (state file goes `game sm64` then `menu`, `ui.pid` removed); a game that
-ignores SIGTERM is killed; a game started from the menu returns by itself; fast failure shows the log tail;
+ignores SIGTERM is killed (all with the real pidenctl); a game started from the menu returns by itself; fast failure shows the log tail;
 `s 640` writes `frame.bmp`; launching a not-ready game is refused; missing pidenctl gives the error screen;
 zero games; 4:3 (1024x768) and 1080p screenshots.
 

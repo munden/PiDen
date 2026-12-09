@@ -64,7 +64,14 @@ ini_set Game.NoHitFlash "$(flag NO_HIT_FLASH)"
 ini_set Video.DisplayFPS "$(flag FPS_COUNTER)"
 if [ "$(flag NO_SCREEN_SHAKE)" = 1 ]; then ini_set Game.ScreenShakeIntensity 0; else ini_set Game.ScreenShakeIntensity 1; fi
 
-# PIDEN_ARGS is empty unless a mod adds flags; PIDEN_RES is not used by this port yet (it renders 4:3 and the
-# program scales to the screen itself).
+# GoldenEye's own default pad layout (bindings.default); the owner's bindings.ini still wins (see the file).
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -f "$here/bindings.default" ]; then PIDEN_GAME_BINDINGS=$here/bindings.default; export PIDEN_GAME_BINDINGS; fi
+
+# Render size: the program reads PIDEN_RES and PIDEN_FILTER itself (PG_RENDER_RES / PG_RENDER_FILTER, which pidenctl
+# also exports, are the older names for the same thing). "WxH" renders exactly that size: 16:9 sizes (426x240 ...)
+# get a wide field of view, 4:3 sizes the original shape; the picture is scaled up as far as it fits, centred,
+# black bars where the shapes differ. Empty = the screen's own size.
+# PIDEN_ARGS is empty unless a mod adds flags.
 # shellcheck disable=SC2086
 exec "$bin" ${PIDEN_ARGS:-} > "$log" 2>&1
