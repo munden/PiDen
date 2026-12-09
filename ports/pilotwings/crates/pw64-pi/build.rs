@@ -21,7 +21,7 @@ fn main() {
     if let Some(inc) = std::env::var_os("SDL2_INCLUDE_DIR") {
         cc.include(inc);
     } else if std::env::var("TARGET").unwrap().starts_with("aarch64") && std::env::var("HOST").unwrap().starts_with("x86_64") {
-        cc.include("/usr/include/SDL2");
+        cc.include("/usr/include/SDL2").include("/usr/include/aarch64-linux-gnu/SDL2");
     } else if let Ok(out) = std::process::Command::new("sdl2-config").arg("--cflags").output() {
         for f in String::from_utf8_lossy(&out.stdout).split_whitespace() {
             if let Some(i) = f.strip_prefix("-I") {
