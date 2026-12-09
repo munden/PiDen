@@ -13,7 +13,7 @@ laid out exactly like the GoldenPi repository root.
 
 | Path | From GoldenPi | State |
 | --- | --- | --- |
-| `work/goldeneye-pc-port/port/` | the port layer (SDL2 / GLES glue, fast3d renderer, input, audio, config), 92 files | unchanged copy, except `src/romassets_u.s` (see below) |
+| `work/goldeneye-pc-port/port/` | the port layer (SDL2 / GLES glue, fast3d renderer, input, audio, config), 92 files | **changed** for the PiDen bridge: new `piden/` (cmake fragment, `pidenglue.c/.h`), rewritten `src/pigames.c`, `include/pigames.h`, pad code in `src/input.c`; edited `src/config.c` (atof), `src/libultra.c` (watchdog), `src/video.c` (wide FOV), `fast3d/gfx_pc.cpp` (PIDEN_RES/FILTER). `src/romassets_u.s` is left out (see below) |
 | `bundle/prepare-assets/*.py` | the ROM converter (5 Python scripts) | unchanged copy; its `vendor/` tables are not copied (see below) |
 | `build-pi.sh` | cross build script | unchanged copy |
 | `tools_pi/run-qemu.sh` | run under qemu-user + Xvfb | unchanged copy |

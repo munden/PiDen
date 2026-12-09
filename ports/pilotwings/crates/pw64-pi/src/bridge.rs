@@ -10,9 +10,16 @@ pub struct Pad {
     pub connected: bool,
     pub ext_x: i8,
     pub ext_y: i8,
+    pub held: u16,
+    pub lt: u8,
+    pub rt: u8,
 }
 
+// Must stay the same size as the C `pdb_pad`: `pdb_read` writes the whole struct.
+const _: () = assert!(std::mem::size_of::<Pad>() == 12);
+
 unsafe extern "C" {
+    fn pdb_pad_size() -> usize;
     fn pdb_init(game_id: *const c_char) -> c_int;
     fn pdb_shutdown();
     fn pdb_poll();
@@ -26,6 +33,8 @@ unsafe extern "C" {
 
 pub fn init(id: &str) -> i32 {
     let c = CString::new(id).unwrap();
+    // SAFETY: plain call. A mismatch means bridge/piden_bridge.h changed without this file.
+    assert_eq!(unsafe { pdb_pad_size() }, std::mem::size_of::<Pad>(), "pdb_pad layout changed");
     // SAFETY: valid NUL-terminated string; SDL is initialised.
     unsafe { pdb_init(c.as_ptr()) }
 }

@@ -234,6 +234,10 @@ std::string gen_fragment(const Pipe& p) {
     if (p.blend == 2) s += "  comb.a = vCol.a;\n";
     else if (p.blend == 3) s += "  comb.a = uFog.a;\n";
     else if (p.blend == 0) s += "  comb.a = 1.0;\n";
+    static const char* dbg = std::getenv("CONKER_DBG_SHADER");
+    if (dbg && dbg[0] == 'f') s += "  comb = vec4(1.0, 0.0, 1.0, 1.0);\n";
+    else if (dbg && dbg[0] == 's') s += "  comb = vec4(vCol.rgb, 1.0);\n";
+    else if (dbg && dbg[0] == 't') s += "  comb = vec4(t0.rgb, 1.0);\n";
     s += "  gl_FragColor = comb;\n}\n";
     return s;
 }
@@ -431,10 +435,11 @@ void draw(const DrawCtx& c, const Vtx* v, int nv, const uint16_t* idx, int ni) {
     if (c.pipe.tex & 2) apply_tex(1, c.tex[1]);
     glActiveTexture(GL_TEXTURE0);
 
-    if (c.depth_test) { glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); } else glDisable(GL_DEPTH_TEST);
+    static const bool dbg_nodepth = std::getenv("CONKER_DBG_NODEPTH") != nullptr, dbg_nocull = std::getenv("CONKER_DBG_NOCULL") != nullptr;
+    if (c.depth_test && !dbg_nodepth) { glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); } else glDisable(GL_DEPTH_TEST);
     glDepthMask(c.depth_write ? GL_TRUE : GL_FALSE);
     if (c.decal) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(-2.0f, -2.0f); } else glDisable(GL_POLYGON_OFFSET_FILL);
-    if (c.cull) {
+    if (c.cull && !dbg_nocull) {
         glEnable(GL_CULL_FACE);
         glFrontFace(GL_CCW);
         glCullFace(c.cull == 3 ? GL_FRONT_AND_BACK : (c.cull & 1) ? GL_FRONT : GL_BACK);

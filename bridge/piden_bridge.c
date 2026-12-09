@@ -981,3 +981,5 @@ void pdb_shutdown(void) {
     G.combo_since = 0;
     G.rbuf_n = 0;
 }
+
+size_t pdb_pad_size(void) { return sizeof(pdb_pad); }

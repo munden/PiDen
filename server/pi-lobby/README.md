@@ -19,8 +19,21 @@ journalctl -u pilobby -n 50       # what it said
 systemctl restart pilobby         # restart (running matches end)
 ```
 
-Limits built in: 128 connections, 8 per address, 32 games, 4 players a game, 1 KB a message, silent connections closed
-after 30 s. Only players with the same game build see each other's games.
+Limits built in (protocol version 2, see `PROTOCOL.md`): 128 connections, 8 per address, 32 games, 4 players a game,
+1400 bytes a message (1200 relayed), HELLO within 5 s, silent connections closed after 30 s, per-connection flood
+limits (200 relayed messages/s and 150 KB/s, 10 lobby commands/s). Only players with the same game id and game build
+see each other's games. The host is the authority in a match; if it leaves, the match ends.
 
-Status: tested on a development machine with scripted clients (create, join, settings, start, 2000 relayed inputs,
-drop, host change, garbage input). Not yet run on the droplet, and no game talks to it yet.
+Memory use is a few MB (128 x 64 KB output buffers); the load is dominated by relayed traffic: a four-player match is
+an estimate (not measured yet), a few tens of KB/s per player through the server, so the smallest droplet carries dozens of matches.
+
+## Test
+
+```sh
+cc -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -o pilobby-asan pilobby.c
+python3 tests/test_pilobby.py --server ./pilobby-asan        # 72 checks, every message, abuse and flooding
+cc -g -O1 -o pilobby pilobby.c && python3 tests/test_pilobby.py --server ./pilobby --valgrind
+```
+
+Status: both runs above pass on a development machine (x86_64). Not yet run on the droplet; `install.sh` is
+unchanged apart from the version and is untested on the droplet.

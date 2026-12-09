@@ -25,13 +25,36 @@ do not share them. Settings and saves are `data/ge007.ini` and `data/ge007.eep` 
 All are keys of `ge007.ini` that exist in the port source; `run.sh` writes them before each start.
 The **Online lobby** entry is greyed out: GoldenPi has the network client but does not start it or read `GE_NET_*` yet.
 
-## Not yet in the port (bridge adoption)
+## Bridge adoption (done)
 
-GoldenPi still has its own pi-games code (`port/src/pigames.c`, `PG_REMOTE`, `/dev/shm/pg-remote-UID`) and its own
-pad code. Until it uses the PiDen bridge: `bindings.ini` has no effect on this game, the remote and preview use the
-old `/dev/shm` folder instead of `$PIDEN_RUN` (so the web remote does not see the game), and the render size chosen in
-PiDen is ignored. The home button combo works through the old Start+Back evdev code only. The change list is in the
-report that came with this change and in `docs/porting.md`.
+The port now uses the PiDen bridge (`bridge/piden_bridge.c`, compiled into the program through
+`ports/goldeneye/work/goldeneye-pc-port/port/piden/`): remote channel and `s W` previews in `$PIDEN_RUN`, controllers
+and `bindings.ini` through `pdb_read` (up to four players), the home combo (Guide, or Start+Back) and SIGTERM through
+the clean-quit path (saves flushed), `PIDEN_RES` / `PIDEN_FILTER` for the render size (`game.ini`: `res_default = 426x240`).
+
+- **Bindings.** The N64 actions come from `bindings.default` (this folder, passed as `$PIDEN_GAME_BINDINGS`), then
+  your `bindings.ini` `[default]` and `[goldeneye]` on top. The port's own control style is `Input.PadScheme` in
+  `ge007.ini` (also in the F10 options overlay): 0 = dual stick (default: left stick moves, right stick looks, right
+  trigger fires, left trigger aims, shoulders cycle weapons), 1 = the N64 pad as bound. Game-side 1.2 "Solitaire"
+  vs 1.1 "Honey" is chosen per player in the game's own options and applies on top.
+- Back opens the port's options overlay (a physical button, not an action).
+- Widescreen: 16:9 sizes such as 426x240 get a wider field of view (`Video.WideFov`, default on), not a stretched
+  picture; 4:3 sizes are letterboxed. `pidenctl bind list goldeneye` does not show `bindings.default`.
+- `Game.ScreenShakeIntensity` was saved as 10 because `config.c` called `atof` undeclared (an implicit int
+  declaration); fixed with a declaration in the overlay.
+- A slow first frame (16 s under qemu, a few seconds on a Pi) no longer trips the stall watchdog (two minutes before
+  the first frame; afterwards it only logs, it never stops the game).
+
+## Native PC build (for testing)
+
+    games/goldeneye/build.sh --native OUTDIR
+
+builds an x86_64 GLES 2 program. Run it with `MESA_GLES_VERSION_OVERRIDE=2.0 ... --gl-version 2.0es` under `xvfb-run`.
+
+## Online play
+
+Not working yet. `server/pi-lobby/` (protocol v2) and `docs/online.md` (the design) exist; the in-game lobby and the
+match are **not written**, so `build.sh` does not list the feature `net` and the Online lobby mod stays greyed out.
 
 ## What was verified
 

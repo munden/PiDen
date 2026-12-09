@@ -68,6 +68,9 @@ struct Target {
     uint64_t last_use = 0;
     uint32_t depth_epoch = 0;
     bool main = false;
+    uint32_t sig = 0;       // sample of the RDRAM behind it when last drawn: the CPU writing there makes it differ
+    bool drawn = false;
+    bool touched = false;   // drawn into during the current task
 };
 
 struct TexEntry { uint32_t id; uint32_t bytes; uint64_t last; };
@@ -167,6 +170,15 @@ inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi 
 inline uint8_t to8(float v) { return (uint8_t)(clampf(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
 // ------------------------------------------------------------------------------------------ targets
+uint32_t rdram_sig(const Target& t) {
+    uint32_t bytes = (uint32_t)t.w * t.h * 2, h = 2166136261u;
+    if (t.addr + bytes > RD_MASK + 1) bytes = RD_MASK + 1 - t.addr;
+    uint32_t words = bytes / 4;
+    uint32_t step = words / 127 ? words / 127 : 1;
+    for (uint32_t i = 0; i < words; i += step) h = (h ^ R32(t.addr + i * 4)) * 16777619u;
+    return h;
+}
+
 Target* cur_target() { return g_cur_target >= 0 ? &g_targets[g_cur_target] : nullptr; }
 
 int find_target(uint32_t phys, bool contain) {
@@ -218,6 +230,8 @@ void select_target() {
     g_cur_target = idx;
     Target& t = g_targets[idx];
     t.last_use = g_frame;
+    t.drawn = true;
+    t.touched = true;
     if (t.depth_epoch != g_depth_epoch) {
         // a depth clear happened since this buffer last drew
         float black[4] = {0, 0, 0, 0};
@@ -340,7 +354,8 @@ ResolvedTex resolve_tile(int ti) {
     // loaded from a render target?
     const RtSrc& rs = S.rt_src[(T.tmem) & 511];
     if (rs.valid && rs.target >= 0 && g_targets[rs.target].rt >= 0) {
-        const Target& tg = g_targets[rs.target];
+        Target& tg = g_targets[rs.target];
+        tg.last_use = g_frame;
         tb.id = gfx::rt_texture(tg.rt);
         tb.scale[0] = ms / (float)tg.w;  tb.offset[0] = (rs.x0 - uls * 0 - uls) / (float)tg.w + 0.0f;
         tb.scale[1] = -mt / (float)tg.h; tb.offset[1] = 1.0f - (rs.y0 - ult) / (float)tg.h;
@@ -369,12 +384,33 @@ ResolvedTex resolve_tile(int ti) {
     }
     h = mix(h, (uint64_t)efmt | (T.siz << 3) | ((uint64_t)d.w << 8) | ((uint64_t)d.h << 20) | ((uint64_t)tlut << 32) |
                 ((uint64_t)T.line << 36) | ((uint64_t)T.pal << 48) | ((uint64_t)start << 52));
+    if (g_dump) {
+        int nz = 0; for (uint32_t i = 0; i < total && start + i < 4096; i++) nz += S.tmem[start + i] != 0;
+        std::fprintf(stderr, "[rtex] tile %d fmt %d siz %d %dx%d tmem 0x%x line %d total %u nonzero %d rtsrc %d tlut %d\n", ti, T.fmt, T.siz, d.w, d.h, T.tmem, T.line, total, nz, rs.valid, tlut);
+    }
     auto it = g_texcache.find(h);
     if (it == g_texcache.end()) {
         std::vector<uint8_t> buf;
         int glfmt = decode_tile(T, d.w, d.h, pw, ph, tlut, buf);
         if (g_trace) std::fprintf(stderr, "[tex] new fmt=%d siz=%d %dx%d (pot %dx%d) line=%d tmem=0x%x tlut=%d cms=%d cmt=%d masks=%d maskt=%d sized=%d uls=%d lrs=%d\n",
             T.fmt, T.siz, d.w, d.h, pw, ph, T.line, T.tmem, tlut, T.cms, T.cmt, T.masks, T.maskt, T.sized, T.uls, T.lrs);
+        if (const char* dd = std::getenv("CONKER_TEX_DUMP")) {
+            static int n = 0;
+            if (n < 400) {
+                char name[512]; std::snprintf(name, sizeof name, "%s/tex%04d_f%d_s%d_%dx%d_t%d.ppm", dd, n++, T.fmt, T.siz, d.w, d.h, tlut);
+                if (FILE* f = std::fopen(name, "wb")) {
+                    std::fprintf(f, "P6\n%d %d\n255\n", pw, ph);
+                    for (int i = 0; i < pw * ph; i++) {
+                        uint8_t r, g, b;
+                        if (glfmt == 2) { r = buf[i * 4]; g = buf[i * 4 + 1]; b = buf[i * 4 + 2]; }
+                        else if (glfmt == 1) { r = g = b = buf[i * 2]; }
+                        else { uint16_t v; std::memcpy(&v, &buf[i * 2], 2); r = (v >> 11) * 255 / 31; g = ((v >> 6) & 31) * 255 / 31; b = ((v >> 1) & 31) * 255 / 31; }
+                        std::fputc(r, f); std::fputc(g, f); std::fputc(b, f);
+                    }
+                    std::fclose(f);
+                }
+            }
+        }
         TexEntry e;
         e.id = gfx::tex_create(pw, ph, glfmt, buf.data());
         e.bytes = (uint32_t)buf.size();
@@ -530,7 +566,7 @@ void build_ctx(bool is_rect, bool rect_tex) {
 
 void flush() {
     if (!g_have_batch || g_idx.empty()) { g_pool.clear(); g_idx.clear(); g_have_batch = false; g_epoch++; return; }
-    if (g_dump) std::fprintf(stderr, "[draw] rt %d cyc %d tex %d fog %d blend %d atest %d zt %d zw %d decal %d cull %d vp %d,%d,%d,%d sc %d,%d,%d,%d tris %d verts %d cc %d%d%d%d/%d%d%d%d\n", g_batch_ctx.rt, g_batch_ctx.pipe.cycles, g_batch_ctx.pipe.tex, g_batch_ctx.pipe.fog, g_batch_ctx.pipe.blend, g_batch_ctx.pipe.atest, g_batch_ctx.depth_test, g_batch_ctx.depth_write, g_batch_ctx.decal, g_batch_ctx.cull, g_batch_ctx.vp[0], g_batch_ctx.vp[1], g_batch_ctx.vp[2], g_batch_ctx.vp[3], g_batch_ctx.sc[0], g_batch_ctx.sc[1], g_batch_ctx.sc[2], g_batch_ctx.sc[3], (int)g_idx.size() / 3, (int)g_pool.size(), g_batch_ctx.pipe.cc[0][0][0], g_batch_ctx.pipe.cc[0][0][1], g_batch_ctx.pipe.cc[0][0][2], g_batch_ctx.pipe.cc[0][0][3], g_batch_ctx.pipe.cc[1][0][0], g_batch_ctx.pipe.cc[1][0][1], g_batch_ctx.pipe.cc[1][0][2], g_batch_ctx.pipe.cc[1][0][3]);
+    if (g_dump) std::fprintf(stderr, "[draw] rt %d cyc %d tex %d fog %d blend %d atest %d zt %d zw %d decal %d cull %d vp %d,%d,%d,%d sc %d,%d,%d,%d tris %d verts %d cc %d,%d,%d,%d/%d,%d,%d,%d // %d,%d,%d,%d/%d,%d,%d,%d prim %.2f,%.2f,%.2f,%.2f env %.2f,%.2f,%.2f,%.2f om %06x %08x\n", g_batch_ctx.rt, g_batch_ctx.pipe.cycles, g_batch_ctx.pipe.tex, g_batch_ctx.pipe.fog, g_batch_ctx.pipe.blend, g_batch_ctx.pipe.atest, g_batch_ctx.depth_test, g_batch_ctx.depth_write, g_batch_ctx.decal, g_batch_ctx.cull, g_batch_ctx.vp[0], g_batch_ctx.vp[1], g_batch_ctx.vp[2], g_batch_ctx.vp[3], g_batch_ctx.sc[0], g_batch_ctx.sc[1], g_batch_ctx.sc[2], g_batch_ctx.sc[3], (int)g_idx.size() / 3, (int)g_pool.size(), g_batch_ctx.pipe.cc[0][0][0], g_batch_ctx.pipe.cc[0][0][1], g_batch_ctx.pipe.cc[0][0][2], g_batch_ctx.pipe.cc[0][0][3], g_batch_ctx.pipe.cc[1][0][0], g_batch_ctx.pipe.cc[1][0][1], g_batch_ctx.pipe.cc[1][0][2], g_batch_ctx.pipe.cc[1][0][3], g_batch_ctx.pipe.cc[0][1][0], g_batch_ctx.pipe.cc[0][1][1], g_batch_ctx.pipe.cc[0][1][2], g_batch_ctx.pipe.cc[0][1][3], g_batch_ctx.pipe.cc[1][1][0], g_batch_ctx.pipe.cc[1][1][1], g_batch_ctx.pipe.cc[1][1][2], g_batch_ctx.pipe.cc[1][1][3], g_batch_ctx.prim[0], g_batch_ctx.prim[1], g_batch_ctx.prim[2], g_batch_ctx.prim[3], g_batch_ctx.env[0], g_batch_ctx.env[1], g_batch_ctx.env[2], g_batch_ctx.env[3], S.om_h, S.om_l);
     gfx::draw(g_batch_ctx, g_pool.data(), (int)g_pool.size(), g_idx.data(), (int)g_idx.size());
     g_stats.draws++;
     g_stats.tris += (uint32_t)g_idx.size() / 3;
@@ -745,9 +781,10 @@ void fill_or_clear(int ulx4, int uly4, int lrx4, int lry4) {
 void load_from_image_target(uint32_t src_phys, int tmem_word) {
     // is the image a render target? (shadow silhouettes, framebuffer copies)
     int ti = find_target(src_phys & RD_MASK, true);
-    for (int i = 0; i < 512; i++) (void)i;
     RtSrc& rs = S.rt_src[tmem_word & 511];
-    if (ti >= 0 && g_targets[ti].main == false ? true : ti >= 0) {
+    // a buffer counts while the memory behind it is as it was when it was last drawn: the game reuses memory
+    // that once held a framebuffer, and a CPU write there leaves a different sample
+    if (ti >= 0 && g_targets[ti].drawn && g_targets[ti].sig == rdram_sig(g_targets[ti])) {
         const Target& t = g_targets[ti];
         uint32_t off = (src_phys & RD_MASK) - t.addr;
         rs.valid = true; rs.target = ti;
@@ -1147,6 +1184,7 @@ void run_task(uint32_t dl_addr) {
     g_task_no++;
     run_dl(dl_addr);
     flush();
+    for (auto& t : g_targets) if (t.rt >= 0 && t.touched) { t.sig = rdram_sig(t); t.touched = false; }
     if (g_dump) {
         for (size_t i = 0; i < g_targets.size(); i++) {
             if (g_targets[i].rt < 0) continue;
@@ -1169,6 +1207,7 @@ int target_for_origin(uint32_t origin, int* w, int* h) {
         if (o >= t.addr && o < t.addr + (uint32_t)t.w * t.h * 2 && (best < 0 || t.addr > g_targets[best].addr)) best = (int)i;
     }
     if (best < 0) return -1;
+    g_targets[best].last_use = g_frame;   // being shown counts as use: a paused game draws its frozen picture as a texture
     if (w) *w = g_targets[best].w;
     if (h) *h = g_targets[best].h;
     return g_targets[best].rt;
@@ -1176,6 +1215,12 @@ int target_for_origin(uint32_t origin, int* w, int* h) {
 
 void end_frame() {
     g_frame++;
+    for (auto& t : g_targets) {
+        if (t.rt >= 0 && t.last_use + 300 < g_frame && g_cur_target != (int)(&t - &g_targets[0])) {
+            gfx::rt_destroy(t.rt);
+            t.rt = -1;
+        }
+    }
     texcache_age();
 }
 

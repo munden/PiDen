@@ -17,6 +17,7 @@
 #define PIDEN_BRIDGE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #if defined(__has_include)
@@ -60,6 +61,9 @@ typedef struct pdb_pad {
     uint16_t held;
     uint8_t  lt, rt;
 } pdb_pad;
+
+/* sizeof(pdb_pad), for callers in other languages that mirror the struct: check it at start-up. */
+size_t pdb_pad_size(void);
 
 /* ---- life cycle ---------------------------------------------------------------------------------------- */
 
