@@ -61,3 +61,55 @@
              break;
      }
  
+@@ -1317,13 +1317,13 @@
+                         colour = q;
+                     }
+  
+-                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 80, x2 + (70 + MPMENU_YOFF), scores[0], colour);
++                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 80, x2 + (70 + MPMENU_YOFF), get_points_for_mp_player(0), colour);
+                     viewleft = viGetViewLeft();
+                     x2 = viGetViewTop();
+ 
+                     curplayernum == 1 ? (colour = current_colour) : (q = g_playerPlayerData[1].have_token_or_goldengun == g_playerPlayerData[curplayernum].have_token_or_goldengun ? same_team_colour : other_team_colour, colour = q);
+ 
+-                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 80, x2 + (86 + MPMENU_YOFF), scores[1], colour);
++                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 80, x2 + (86 + MPMENU_YOFF), get_points_for_mp_player(1), colour);
+                 }
+                 else
+                 {
+@@ -1340,7 +1340,7 @@
+                         colour = q;
+                     }
+  
+-                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 64, x2 + (70 + MPMENU_YOFF), scores[0], colour);
++                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 64, x2 + (70 + MPMENU_YOFF), get_points_for_mp_player(0), colour);
+                     viewleft = viGetViewLeft();
+                     x2 = viGetViewTop();
+  
+@@ -1354,7 +1354,7 @@
+                         colour = q;
+                     }
+  
+-                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 96, x2 + (70 + MPMENU_YOFF), scores[1], colour);
++                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 96, x2 + (70 + MPMENU_YOFF), get_points_for_mp_player(1), colour);
+                     viewleft = viGetViewLeft();
+                     x2 = viGetViewTop();
+  
+@@ -1368,7 +1368,7 @@
+                         colour = q;
+                     }
+  
+-                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 64, x2 + (86 + MPMENU_YOFF), scores[2], colour);
++                    gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 64, x2 + (86 + MPMENU_YOFF), get_points_for_mp_player(2), colour);
+  
+                     if (player_count == 4)
+                     {
+@@ -1376,7 +1376,7 @@
+                         x2 = viGetViewTop();
+ 
+                         curplayernum == 3 ? (colour = current_colour) : (q = g_playerPlayerData[3].have_token_or_goldengun == g_playerPlayerData[curplayernum].have_token_or_goldengun ? same_team_colour : other_team_colour, colour = q);
+-                        gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 96, x2 + (86 + MPMENU_YOFF), scores[3], colour);
++                        gdl = display_text_for_playerdata_on_MP_menu(gdl, (viewleft + two_player_x_offset) + 96, x2 + (86 + MPMENU_YOFF), get_points_for_mp_player(3), colour);
+                     }
+                 }
+             }
