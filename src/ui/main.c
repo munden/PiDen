@@ -65,6 +65,12 @@ void goto_settings(void) {
 void reload_all(void) {
     games_reload();
     if (home_screen) home_reload(home_screen);
+    /* open screens (game page, mods, picture size, ...) re-read their data and keep their selection */
+    for (int i = 0; i < screen_depth(); i++) {
+        Screen *s = screen_at(i);
+        if (s && s->on_reload) s->on_reload(s);
+    }
+    status_poll_now();
     ui_dirty();
 }
 

@@ -147,6 +147,17 @@ static void remote_draw(Screen *s) {
     }
 }
 
+static void remote_read(RemP *p) {
+    char v[200], err[100], e[16];
+    p->url[0] = 0;
+    if (ctl_text(v, sizeof v, err, sizeof err, "web", "url", NULL) == 0) SCPY(p->url, v);
+    cfg_get("web_enabled", e, sizeof e);
+    p->enabled = e[0] ? atoi(e) != 0 : 1;
+    cfg_get("web_pin", p->pin, sizeof p->pin);
+}
+
+static void remote_reload(Screen *s) { remote_read(s->priv); remote_fill(s); }
+
 Screen *remote_screen_new(void) {
     Screen *s = screen_new("Remote control", "A Select,B Back", 1);
     RemP *p = calloc(1, sizeof *p);
@@ -155,12 +166,8 @@ Screen *remote_screen_new(void) {
     s->on_destroy = free_priv;
     s->on_select = remote_select;
     s->on_draw = remote_draw;
-    char v[200], err[100];
-    if (ctl_text(v, sizeof v, err, sizeof err, "web", "url", NULL) == 0) SCPY(p->url, v);
-    char e[16];
-    cfg_get("web_enabled", e, sizeof e);
-    p->enabled = e[0] ? atoi(e) != 0 : 1;
-    cfg_get("web_pin", p->pin, sizeof p->pin);
+    s->on_reload = remote_reload;
+    remote_read(p);
     s->ly = TOPBAR_H + 84 + 190 + 16;
     s->lh = UI_H - HINT_H - 14 - s->ly;
     remote_fill(s);

@@ -672,6 +672,11 @@ static void bind_destroy(Screen *s) {
     free(s->priv);
 }
 
+static void bind_reload(Screen *s) {
+    BindP *p = s->priv;
+    if (!p->capturing) bind_fill(s); /* never rebuild the list under a running capture */
+}
+
 Screen *bindings_screen_new(const char *scope, const char *title) {
     Screen *s = screen_new(title, "A Change,B Back", 1);
     BindP *p = calloc(1, sizeof *p);
@@ -683,6 +688,7 @@ Screen *bindings_screen_new(const char *scope, const char *title) {
     s->on_update = bind_update;
     s->on_draw = bind_draw;
     s->on_destroy = bind_destroy;
+    s->on_reload = bind_reload;
     s->list.rowh = 62;
     bind_fill(s);
     return s;
