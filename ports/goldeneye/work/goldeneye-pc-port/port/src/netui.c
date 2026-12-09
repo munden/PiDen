@@ -692,7 +692,7 @@ void netUiTick(void)
 
     btn = readButtons();
     edges = pressedEdges(btn);
-    if (U.state == UI_STARTING) { tickLogic(0); build(); return; }
+    if (U.state == UI_STARTING) { tickLogic(0); if (netMatchPhase() >= 2) s_ready = NULL; else build(); return; }
     tickLogic(edges);
     if (U.state == UI_STARTING || U.state == UI_OFF) { if (U.state == UI_OFF) return; build(); return; }
     tickStart();
