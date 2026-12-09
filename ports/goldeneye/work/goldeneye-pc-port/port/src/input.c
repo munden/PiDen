@@ -80,6 +80,7 @@
 #include "config.h"
 #include "input.h"
 #include "optionsoverlay.h"
+#include "netmatch.h"
 #include "pigames.h"
 #include "pidenglue.h"
 
@@ -828,6 +829,13 @@ unsigned inputComputePad(int idx, signed char *stick_x, signed char *stick_y)
      * (neutral pad, no stick) and the nav keys / wheel / gamepad drive the
      * overlay instead. Mirrors the WI-1 "cursor free in a stage -> withhold
      * input" pattern. Controllers 1-3 are untouched. */
+    /* PiDen online lobby screen: it reads the controllers itself (netui.c); the game sees a neutral pad. */
+    if (idx == 0 && netUiIsOpen()) {
+        if (stick_x) *stick_x = 0;
+        if (stick_y) *stick_y = 0;
+        return 0;
+    }
+
     if (idx == 0 && optionsOverlayIsOpen()) {
         /* Select closes the overlay. padSelectPrev is tracked on this path
          * and the open path below alike, so a button held across the

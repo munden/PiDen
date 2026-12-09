@@ -3912,6 +3912,7 @@ uint32_t num_dls = 0;
  * when the overlay is closed -- in which case nothing is appended and the
  * frame is byte-identical to before (golden dumps unaffected). */
 extern "C" Gfx* optionsOverlayEmit(void);
+extern "C" void* netUiEmit(void);   /* PiDen online lobby screen (port/src/netui.c) */
 
 extern "C" void gfx_run(Gfx* commands) {
     ++num_dls;
@@ -3941,6 +3942,10 @@ extern "C" void gfx_run(Gfx* commands) {
         Gfx* overlay = optionsOverlayEmit();
         if (overlay != nullptr) {
             gfx_run_dl(overlay);
+        }
+        Gfx* netui = (Gfx*)netUiEmit();
+        if (netui != nullptr) {
+            gfx_run_dl(netui);
         }
     }
     gfx_flush();

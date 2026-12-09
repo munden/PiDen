@@ -1,0 +1,102 @@
+--- a/src/game/lv.c
++++ b/src/game/lv.c
+@@ -770,6 +770,11 @@
+ 
+         for(i = 0; i < pcount; i++)
+         {
++#ifdef PORT
++            /* PiDen online play: every machine simulates all players but draws only its own view. */
++            extern int netMatchSkipView(int player);
++            Gfx *netDlSave = DL;
++#endif
+             set_cur_player(get_nth_player_from_shuffled(i));
+ 
+             viSetViewSize(g_CurrentPlayer->viewx, g_CurrentPlayer->viewy);
+@@ -901,6 +906,9 @@
+             }
+ 
+             DL = mp_watch_menu_display(DL);
++#ifdef PORT
++            if (netMatchSkipView(get_cur_playernum())) DL = netDlSave;
++#endif
+         }
+     }
+ 
+@@ -1032,6 +1040,9 @@
+  */
+ void lvlManageMpGame(void)
+ {
++#ifdef PORT
++    { extern void netGameTick(void); netGameTick(); } /* PiDen: online play, port/src/netmatch.c */
++#endif
+     tlbmanageResetCurrentEntriesCount();
+ 
+     if (g_ControlsLockedFlag != 0)
+--- a/src/game/bondview2.c
++++ b/src/game/bondview2.c
+@@ -8002,9 +8002,17 @@
+     return SCREEN_HEIGHT;
+ }
+ 
++#ifdef PORT
++/* PiDen online play: the local player gets the whole screen, as in single player. */
++extern int netMatchActive(void);
++static s32 viewportPlayerCount(void) { return netMatchActive() ? 1 : getPlayerCount(); }
++#else
++#define viewportPlayerCount() getPlayerCount()
++#endif
++
+ s16 bondviewGetCurrentPlayerViewportWidth(void)
+ {
+-    if (getPlayerCount() >= 3)
++    if (viewportPlayerCount() >= 3)
+     {
+         return VIEWPORT_WIDTH_4P;
+     }
+@@ -8029,7 +8037,7 @@
+ 
+ s16 get_curplayer_viewport_ulx(void)
+ {
+-    if (2 < getPlayerCount())
++    if (2 < viewportPlayerCount())
+     {
+         if ((get_cur_playernum() == 1) || (get_cur_playernum() == 3))
+         {
+@@ -8050,7 +8058,7 @@
+ {
+     f32 t;
+ 
+-    if (getPlayerCount() >= 2)
++    if (viewportPlayerCount() >= 2)
+     {
+         return VIEWPORT_HEIGHT_4P;
+     }
+@@ -8096,7 +8104,7 @@
+ {
+     f32 t;
+ 
+-    if (getPlayerCount() == 2)
++    if (viewportPlayerCount() == 2)
+     {
+         if (get_cur_playernum() == 0)
+         {
+@@ -8110,7 +8118,7 @@
+         return VIEWPORT_ULY_2P_PLAYER_2;
+     }
+ 
+-    if (getPlayerCount() >= 3)
++    if (viewportPlayerCount() >= 3)
+     {
+         if (get_cur_playernum() < 2)
+         {
+@@ -9542,6 +9550,10 @@
+  * Address JP 7F089FF0.
+  */
+ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 playerid, s32 affects_armor) {
++#ifdef PORT
++    /* PiDen online play: only the host applies damage; a client takes health and deaths from the host. */
++    { extern int netMatchApplyDamage(void); if (!netMatchApplyDamage()) return; }
++#endif
+     f32 damage_dealt = g_playerPerm->handicap * damage_amount;
+     s32 cur_player_num;
+     f32 angle;

@@ -1,19 +1,27 @@
 /*
- * pi-lobby client. See port/include/net.h and docs/online.md.
+ * pi-lobby client, protocol v2. See port/include/net.h, server/pi-lobby/PROTOCOL.md and docs/online.md.
+ *
+ * Compiled into the game, and (with -DNET_STANDALONE) into the headless self-test
+ * (port/nettest/net_selftest.c).
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include <SDL.h>
-
 #include "net.h"
-#include "system.h"
-#include "versioninfo.h"
 
-/* Bump whenever a change could make two builds simulate differently but is
- * not visible in the git hash (it always is, but this is a belt and braces). */
-#define NET_SIM_VERSION "netsim-1"
+#ifdef NET_STANDALONE
+#include <pthread.h>
+#define NETLOG(...) do { fprintf(stderr, "net: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#else
+#include <SDL.h>
+#include "system.h"
+#define NETLOG(...) sysLogPrintf(LOG_NOTE, "net: " __VA_ARGS__)
+#endif
+
+#define GAME_ID "goldeneye"
+#define ROM_ID_STR "ntsc-final"   /* the only ROM the port runs (GE007_ROMID) */
 
 static uint32_t fnv1a(uint32_t h, const char *s)
 {
@@ -23,22 +31,26 @@ static uint32_t fnv1a(uint32_t h, const char *s)
 
 uint32_t netBuildId(void)
 {
+    char v[16];
     uint32_t h = 2166136261u;
-    h = fnv1a(h, GE007_VERSION_HASH);
+    h = fnv1a(h, GAME_ID);
+    h = fnv1a(h, "|v");
+    snprintf(v, sizeof v, "%d", NET_VERSION);
+    h = fnv1a(h, v);
     h = fnv1a(h, "|");
-    h = fnv1a(h, GE007_ROMID);
-    h = fnv1a(h, "|");
-    h = fnv1a(h, NET_SIM_VERSION);
+    h = fnv1a(h, ROM_ID_STR);
     return h ? h : 1;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32)
 
-int netStart(const char *h, int p, const char *n, uint32_t b) { (void)h; (void)p; (void)n; (void)b; return -1; }
+int netStart(const char *h, int p, const char *n) { (void)h; (void)p; (void)n; return -1; }
 void netStop(void) {}
 int netPump(void) { return NETC_OFF; }
 int netState(void) { return NETC_OFF; }
 const char *netErrorText(void) { return "online play is not available on this platform"; }
+int netErrorKind(void) { return NETE_UNREACHABLE; }
+int netServerErrorCode(void) { return 0; }
 void netSendList(void) {}
 void netSendCreate(int m, const char *t) { (void)m; (void)t; }
 void netSendJoin(uint32_t i) { (void)i; }
@@ -47,7 +59,11 @@ void netSendSettings(const uint8_t *d, int l) { (void)d; (void)l; }
 void netSendReady(int r) { (void)r; }
 void netSendStart(void) {}
 void netSendEnd(void) {}
-void netSendInput(const uint8_t *d, int l) { (void)d; (void)l; }
+void netSendBcast(const uint8_t *d, int l) { (void)d; (void)l; }
+void netSendTo(int p, const uint8_t *d, int l) { (void)p; (void)d; (void)l; }
+void netSendToHost(const uint8_t *d, int l) { (void)d; (void)l; }
+void netFlush(void) {}
+int netTxQueued(void) { return 0; }
 const NetLobbyInfo *netLobbies(int *n) { if (n) *n = 0; return NULL; }
 uint32_t netListSerial(void) { return 0; }
 const NetLobby *netLobby(void) { static NetLobby l; return &l; }
@@ -57,6 +73,8 @@ int netTakeStart(NetStart *o) { (void)o; return 0; }
 int netTakeEnded(void) { return 0; }
 int netTakeServerError(int *c, char *t, int l) { (void)c; (void)t; (void)l; return 0; }
 void netSetMatchSink(const NetMatchSink *s) { (void)s; }
+void netGetStats(NetStats *o) { if (o) memset(o, 0, sizeof *o); }
+uint64_t netNowUs(void) { return 0; }
 
 #else /* POSIX */
 
@@ -65,41 +83,61 @@ void netSetMatchSink(const NetMatchSink *s) { (void)s; }
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
+#define PROTO 2
+
 enum {
-    C_HELLO = 1, C_LIST, C_CREATE, C_JOIN, C_LEAVE, C_SETTINGS, C_READY, C_START, C_INPUT, C_END, C_PING,
-    S_WELCOME = 64, S_ERROR, S_LOBBIES, S_LOBBY, S_START, S_INPUT, S_DROP, S_PONG, S_ENDED
+    C_HELLO = 1, C_LIST, C_CREATE, C_JOIN, C_LEAVE, C_SETTINGS, C_READY, C_START, C_BCAST, C_END, C_PING, C_TO,
+    C_TOHOST,
+    S_WELCOME = 64, S_ERROR, S_LOBBIES, S_LOBBY, S_START, S_RELAY, S_DROP, S_PONG, S_ENDED
 };
 
-#define RX_MAX 8192
-#define TX_MAX 16384
+#define RX_MAX 16384
+#define TX_MAX 32768
+#define PING_EVERY_US   2000000
+#define CONNECT_TIMEOUT_US 12000000
+#define SILENCE_US      12000000   /* PONGs arrive every PING_EVERY_US; this long without any byte = dead */
+
+uint64_t netNowUs(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+/* connect job: owned by the game thread until it is abandoned, then by the thread */
+enum { JOB_RUNNING = 0, JOB_DONE_OK, JOB_DONE_FAIL, JOB_ABANDONED };
+typedef struct ConnJob {
+    int  state;                 /* atomic */
+    int  fd;
+    char host[128];
+    int  port;
+    char err[192];
+} ConnJob;
 
 static struct {
     int      state;
     int      fd;
+    int      errKind, srvErr;
     char     err[128];
     char     host[128];
     int      port;
-    char     name[NET_NAME_LEN + 1];
-    uint32_t buildId;
+    char     name[NET_NAME_LEN];
 
-    /* connect thread */
-    SDL_Thread *thr;
-    volatile int thrDone;        /* 0 running, 1 ok, 2 failed */
-    volatile int thrFd;
-    char     thrErr[128];
+    ConnJob *job;
 
     uint8_t  rx[RX_MAX];
     int      rxLen;
     uint8_t  tx[TX_MAX];
     int      txLen;
 
-    uint64_t lastPing;
+    uint64_t lastPing, lastRx, startedAt;
     uint32_t pingToken;
-    uint64_t lastRx;
     uint32_t clientId;
 
     NetLobbyInfo lobbies[NET_MAX_LOBBIES];
@@ -112,36 +150,53 @@ static struct {
     int      gotEnded;
     int      gotErr;    int errCode; char errText[96];
     NetMatchSink sink;
-} N = { .fd = -1, .thrFd = -1 };
+    NetStats st;
+    int      inMatch;
+} N = { .fd = -1 };
 
-static void setErr(const char *s)
+static void setErr(int kind, const char *s)
 {
     snprintf(N.err, sizeof N.err, "%s", s);
+    N.errKind = kind;
     N.state = NETC_ERROR;
     if (N.fd >= 0) { close(N.fd); N.fd = -1; }
     N.lobby.valid = 0;
     N.lobbySerial++;
+    N.inMatch = 0;
+    NETLOG("error: %s", s);
 }
 
-static int connectThread(void *arg)
+static void jobFree(ConnJob *j)
 {
-    (void)arg;
+    if (j->fd >= 0) close(j->fd);
+    free(j);
+}
+
+#ifdef NET_STANDALONE
+static void *connectThread(void *arg);
+static int startThread(ConnJob *j) { pthread_t th; if (pthread_create(&th, NULL, connectThread, j)) return -1; pthread_detach(th); return 0; }
+static void *connectThread(void *arg)
+#else
+static int connectThread(void *arg);
+static int startThread(ConnJob *j) { SDL_Thread *t = SDL_CreateThread(connectThread, "netconnect", j); if (!t) return -1; SDL_DetachThread(t); return 0; }
+static int connectThread(void *arg)
+#endif
+{
+    ConnJob *j = (ConnJob *)arg;
     char portStr[16];
     struct addrinfo hints, *res = NULL, *ai;
-    int fd = -1;
-    snprintf(portStr, sizeof portStr, "%d", N.port);
+    int fd = -1, done;
+    snprintf(portStr, sizeof portStr, "%d", j->port);
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(N.host, portStr, &hints, &res) != 0 || !res) {
-        snprintf(N.thrErr, sizeof N.thrErr, "cannot find server %s", N.host);
-        N.thrDone = 2;
-        return 0;
+    if (getaddrinfo(j->host, portStr, &hints, &res) != 0 || !res) {
+        snprintf(j->err, sizeof j->err, "cannot find the server %s", j->host);
+        goto finish;
     }
     for (ai = res; ai; ai = ai->ai_next) {
         int s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (s < 0) continue;
-        /* non-blocking connect with a 8 s timeout */
         int fl = fcntl(s, F_GETFL, 0);
         fcntl(s, F_SETFL, fl | O_NONBLOCK);
         int rc = connect(s, ai->ai_addr, ai->ai_addrlen);
@@ -160,28 +215,43 @@ static int connectThread(void *arg)
         close(s);
     }
     freeaddrinfo(res);
-    if (fd < 0) {
-        snprintf(N.thrErr, sizeof N.thrErr, "cannot connect to %s", N.host);
-        N.thrDone = 2;
-        return 0;
+    if (fd < 0) snprintf(j->err, sizeof j->err, "cannot connect to %s", j->host);
+    else {
+        int one = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     }
-    int one = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    N.thrFd = fd;
-    N.thrDone = 1;
+finish:
+    j->fd = fd;
+    done = fd >= 0 ? JOB_DONE_OK : JOB_DONE_FAIL;
+    if (__atomic_exchange_n(&j->state, done, __ATOMIC_ACQ_REL) == JOB_ABANDONED) jobFree(j);
+#ifdef NET_STANDALONE
+    return NULL;
+#else
     return 0;
+#endif
+}
+
+static void abandonJob(void)
+{
+    ConnJob *j = N.job;
+    N.job = NULL;
+    if (!j) return;
+    if (__atomic_exchange_n(&j->state, JOB_ABANDONED, __ATOMIC_ACQ_REL) != JOB_RUNNING) jobFree(j);
 }
 
 static void txMsg(uint8_t type, const void *payload, int len)
 {
     if (N.state == NETC_ERROR || N.state == NETC_OFF) return;
-    if (N.txLen + 3 + len > TX_MAX) { setErr("connection too slow"); return; }
+    if (len > 1400) return;
+    if (N.txLen + 3 + len > TX_MAX) { setErr(NETE_TIMEOUT, "the connection is too slow"); return; }
     uint16_t l = (uint16_t)(len + 1);
     N.tx[N.txLen++] = (uint8_t)(l & 255);
     N.tx[N.txLen++] = (uint8_t)(l >> 8);
     N.tx[N.txLen++] = type;
     if (len) memcpy(N.tx + N.txLen, payload, len);
     N.txLen += len;
+    N.st.txMsgs++;
+    N.st.txBytes += 3 + (uint64_t)len;
 }
 
 static void flushTx(void)
@@ -195,14 +265,14 @@ static void flushTx(void)
 #endif
                          );
         if (n > 0) {
-            memmove(N.tx, N.tx + n, N.txLen - n);
+            if (n < N.txLen) memmove(N.tx, N.tx + n, N.txLen - n);
             N.txLen -= (int)n;
         } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             break;
         } else if (n < 0 && errno == EINTR) {
             continue;
         } else {
-            setErr("connection to the server was lost");
+            setErr(NETE_UNREACHABLE, "the connection to the server was lost");
             return;
         }
     }
@@ -213,11 +283,12 @@ static void cstr(char *dst, int dstLen, const uint8_t *src, int srcLen)
     int n = srcLen < dstLen - 1 ? srcLen : dstLen - 1, i;
     memcpy(dst, src, n);
     dst[n] = 0;
-    for (i = 0; i < n; i++) if (dst[i] == 0) { break; }
+    for (i = 0; i < n; i++) if (dst[i] == 0) break;
     dst[i < n ? i : n] = 0;
 }
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+static void wr32(uint8_t *p, uint32_t v) { p[0] = v & 255; p[1] = (v >> 8) & 255; p[2] = (v >> 16) & 255; p[3] = v >> 24; }
 
 static void handle(uint8_t type, const uint8_t *p, int len)
 {
@@ -227,17 +298,22 @@ static void handle(uint8_t type, const uint8_t *p, int len)
         if (len >= 5) {
             N.clientId = rd32(p + 1);
             N.state = NETC_ONLINE;
-            sysLogPrintf(LOG_NOTE, "net: welcome, client id %u", N.clientId);
+            NETLOG("welcome, client id %u", N.clientId);
         }
         break;
     case S_ERROR: {
         int code = len >= 1 ? p[0] : 0;
         char t[96];
         cstr(t, sizeof t, p + 1, len > 1 ? len - 1 : 0);
-        sysLogPrintf(LOG_WARNING, "net: server error %d: %s", code, t);
+        NETLOG("server error %d: %s", code, t);
         if (N.state == NETC_CONNECTING) {
-            setErr(t[0] ? t : "server refused the connection");
+            /* refused during the handshake: the server closes the connection after this */
+            N.srvErr = code;
+            setErr(code == 2 ? NETE_VERSION : (code == 3 ? NETE_FULL : NETE_REFUSED),
+                   code == 2 ? "this version of the game is not accepted by the server" :
+                   code == 3 ? "the server is full" : (t[0] ? t : "the server refused the connection"));
         } else {
+            N.srvErr = code;
             N.gotErr = 1; N.errCode = code;
             snprintf(N.errText, sizeof N.errText, "%s", t);
         }
@@ -287,94 +363,131 @@ static void handle(uint8_t type, const uint8_t *p, int len)
         }
         break;
     case S_START:
-        if (len >= 7) {
-            int sl = p[6];
+        if (len >= 8) {
+            int sl = p[7];
             if (sl > NET_MAX_SETTINGS) sl = NET_MAX_SETTINGS;
-            if (7 + sl > len) sl = len - 7;
+            if (8 + sl > len) sl = len - 8;
             memset(&N.start, 0, sizeof N.start);
             N.start.seed = rd32(p);
-            N.start.players = p[4]; N.start.yourPlayer = p[5];
+            N.start.players = p[4]; N.start.yourPlayer = p[5]; N.start.hostPlayer = p[6];
             N.start.settingsLen = (uint8_t)sl;
-            memcpy(N.start.settings, p + 7, sl);
+            memcpy(N.start.settings, p + 8, sl);
             N.gotStart = 1;
             N.lobby.state = 1;
+            N.inMatch = 1;
         }
         break;
-    case S_INPUT:
-        if (len >= 2 && N.sink.onInput) N.sink.onInput(p[0], p + 1, len - 1);
+    case S_RELAY:
+        if (len >= 5 && N.sink.onRelay) N.sink.onRelay(p[0], p[3], p[1] | (p[2] << 8), p + 4, len - 4);
         break;
     case S_DROP:
         if (len >= 1 && N.sink.onDrop) N.sink.onDrop(p[0]);
         break;
+    case S_PONG:
+        if (len >= 4) {
+            uint32_t now = (uint32_t)(netNowUs() / 1000u);
+            uint32_t rtt = now - rd32(p);
+            if (rtt < 60000) {
+                N.st.rttMs = rtt;
+                if (rtt > N.st.rttMaxMs) N.st.rttMaxMs = rtt;
+            }
+        }
+        break;
     case S_ENDED:
         N.gotEnded = 1;
+        N.inMatch = 0;
+        N.lobby.state = 0;
         break;
-    case S_PONG:
     default:
         break;
     }
 }
 
-int netStart(const char *host, int port, const char *name, uint32_t buildId)
+int netStart(const char *host, int port, const char *name)
 {
+    ConnJob *j;
     netStop();
     memset(&N.lobby, 0, sizeof N.lobby);
     N.nLobbies = 0;
     snprintf(N.host, sizeof N.host, "%s", host && *host ? host : "pi.munden.org");
     N.port = port > 0 ? port : 27007;
+    memset(N.name, 0, sizeof N.name);
     snprintf(N.name, sizeof N.name, "%s", name && *name ? name : "PLAYER");
-    N.buildId = buildId;
     N.err[0] = 0;
-    N.thrDone = 0;
-    N.thrFd = -1;
+    N.errKind = NETE_NONE;
+    N.srvErr = 0;
     N.rxLen = N.txLen = 0;
     N.gotStart = N.gotEnded = N.gotErr = 0;
+    N.inMatch = 0;
+    memset(&N.st, 0, sizeof N.st);
     N.state = NETC_CONNECTING;
-    N.lastRx = sysGetMicroseconds();
-    N.thr = SDL_CreateThread(connectThread, "netconnect", NULL);
-    if (!N.thr) { setErr("cannot start network thread"); return -1; }
-    sysLogPrintf(LOG_NOTE, "net: connecting to %s:%d as %s build %08x", N.host, N.port, N.name, buildId);
+    N.startedAt = N.lastRx = N.lastPing = netNowUs();
+    j = (ConnJob *)calloc(1, sizeof *j);
+    if (!j) { setErr(NETE_UNREACHABLE, "out of memory"); return -1; }
+    j->fd = -1;
+    snprintf(j->host, sizeof j->host, "%s", N.host);
+    j->port = N.port;
+    N.job = j;
+    if (startThread(j) != 0) {
+        N.job = NULL;
+        free(j);
+        setErr(NETE_UNREACHABLE, "cannot start the network thread");
+        return -1;
+    }
+    NETLOG("connecting to %s:%d as %s build %08x", N.host, N.port, N.name, netBuildId());
     return 0;
 }
 
 void netStop(void)
 {
-    if (N.thr) { SDL_WaitThread(N.thr, NULL); N.thr = NULL; }
-    if (N.thrFd >= 0 && N.fd < 0) close(N.thrFd);
-    N.thrFd = -1;
-    if (N.fd >= 0) { flushTx(); close(N.fd); N.fd = -1; }
+    abandonJob();
+    if (N.fd >= 0) { flushTx(); if (N.fd >= 0) { close(N.fd); N.fd = -1; } }
     N.state = NETC_OFF;
     N.err[0] = 0;
+    N.errKind = NETE_NONE;
     N.lobby.valid = 0;
     N.lobbySerial++;
     N.txLen = N.rxLen = 0;
+    N.inMatch = 0;
 }
 
 int netState(void) { return N.state; }
 const char *netErrorText(void) { return N.state == NETC_ERROR ? N.err : ""; }
+int netErrorKind(void) { return N.state == NETC_ERROR ? N.errKind : NETE_NONE; }
+int netServerErrorCode(void) { return N.srvErr; }
 
 int netPump(void)
 {
-    uint64_t now = sysGetMicroseconds();
+    uint64_t now = netNowUs();
 
-    if (N.state == NETC_CONNECTING && N.fd < 0 && N.thrDone) {
-        SDL_WaitThread(N.thr, NULL);
-        N.thr = NULL;
-        if (N.thrDone == 1) {
-            uint8_t hello[21];
-            N.fd = N.thrFd;
-            N.thrFd = -1;
+    if (N.state == NETC_CONNECTING && N.fd < 0 && N.job) {
+        int st = __atomic_load_n(&N.job->state, __ATOMIC_ACQUIRE);
+        if (st == JOB_DONE_OK) {
+            uint8_t hello[37];
+            ConnJob *j = N.job;
+            N.job = NULL;
+            N.fd = j->fd;
+            j->fd = -1;
+            free(j);
             fcntl(N.fd, F_SETFL, fcntl(N.fd, F_GETFL, 0) | O_NONBLOCK);
-            hello[0] = 1;
-            hello[1] = N.buildId & 255; hello[2] = (N.buildId >> 8) & 255;
-            hello[3] = (N.buildId >> 16) & 255; hello[4] = N.buildId >> 24;
-            memset(hello + 5, 0, 16);
-            memcpy(hello + 5, N.name, strlen(N.name) < 16 ? strlen(N.name) : 16);
-            txMsg(C_HELLO, hello, 21);
+            memset(hello, 0, sizeof hello);
+            hello[0] = PROTO;
+            wr32(hello + 1, netBuildId());
+            memcpy(hello + 5, N.name, strlen(N.name) < 15 ? strlen(N.name) : 15);
+            memcpy(hello + 21, GAME_ID, strlen(GAME_ID));
+            txMsg(C_HELLO, hello, 37);
             N.lastRx = now;
             N.lastPing = now;
-        } else {
-            setErr(N.thrErr);
+        } else if (st == JOB_DONE_FAIL) {
+            char e[96];
+            ConnJob *j = N.job;
+            snprintf(e, sizeof e, "%s", j->err);
+            N.job = NULL;
+            free(j);
+            setErr(NETE_UNREACHABLE, e);
+        } else if (now - N.startedAt > (uint64_t)CONNECT_TIMEOUT_US + 3000000) {
+            abandonJob();
+            setErr(NETE_UNREACHABLE, "cannot connect to the server");
         }
     }
     if (N.fd < 0) return N.state;
@@ -382,22 +495,32 @@ int netPump(void)
     flushTx();
     if (N.fd < 0) return N.state;
 
-    /* receive */
     for (;;) {
         ssize_t n = recv(N.fd, N.rx + N.rxLen, RX_MAX - N.rxLen, 0);
-        if (n > 0) { N.rxLen += (int)n; N.lastRx = now; if (N.rxLen < RX_MAX) continue; break; }
-        if (n == 0) { setErr("the server closed the connection"); return N.state; }
+        if (n > 0) {
+            N.rxLen += (int)n; N.lastRx = now; N.st.rxBytes += (uint64_t)n;
+            if (N.rxLen < RX_MAX) continue;
+            break;
+        }
+        if (n == 0) {
+            if (N.state != NETC_ERROR) {
+                if (N.srvErr == 9) setErr(NETE_FLOOD, "kicked by the server: too much data sent too fast");
+                else setErr(NETE_UNREACHABLE, "the server closed the connection");
+            }
+            return N.state;
+        }
         if (errno == EAGAIN || errno == EWOULDBLOCK) break;
         if (errno == EINTR) continue;
-        setErr("connection to the server was lost");
+        setErr(NETE_UNREACHABLE, "the connection to the server was lost");
         return N.state;
     }
     {
         int off = 0;
         while (N.rxLen - off >= 2) {
             int l = N.rx[off] | (N.rx[off + 1] << 8);
-            if (l < 1 || l > 1024) { setErr("bad data from the server"); return N.state; }
+            if (l < 1 || l > 1500) { setErr(NETE_UNREACHABLE, "bad data from the server"); return N.state; }
             if (N.rxLen - off < 2 + l) break;
+            N.st.rxMsgs++;
             handle(N.rx[off + 2], N.rx + off + 3, l - 1);
             if (N.fd < 0) return N.state;
             off += 2 + l;
@@ -405,18 +528,21 @@ int netPump(void)
         if (off) { memmove(N.rx, N.rx + off, N.rxLen - off); N.rxLen -= off; }
     }
 
-    if (N.state == NETC_ONLINE && now - N.lastPing > 3000000) {
+    if (N.state == NETC_ONLINE && now - N.lastPing > PING_EVERY_US) {
         uint8_t t[4];
-        N.pingToken++;
-        t[0] = N.pingToken & 255; t[1] = (N.pingToken >> 8) & 255; t[2] = (N.pingToken >> 16) & 255; t[3] = N.pingToken >> 24;
+        N.pingToken = (uint32_t)(now / 1000u);
+        wr32(t, N.pingToken);
         txMsg(C_PING, t, 4);
         N.lastPing = now;
         flushTx();
     }
-    if (N.state == NETC_CONNECTING && N.fd >= 0 && now - N.lastRx > 10000000) setErr("the server did not answer");
-    else if (N.state == NETC_ONLINE && now - N.lastRx > 25000000) setErr("the server stopped answering");
+    if (N.state == NETC_CONNECTING && now - N.lastRx > (uint64_t)CONNECT_TIMEOUT_US) setErr(NETE_TIMEOUT, "the server did not answer");
+    else if (N.state == NETC_ONLINE && now - N.lastRx > (uint64_t)SILENCE_US) setErr(NETE_TIMEOUT, "the server stopped answering");
     return N.state;
 }
+
+void netFlush(void) { flushTx(); }
+int netTxQueued(void) { return N.txLen; }
 
 void netSendList(void) { txMsg(C_LIST, NULL, 0); flushTx(); }
 void netSendCreate(int maxPlayers, const char *title)
@@ -427,16 +553,13 @@ void netSendCreate(int maxPlayers, const char *title)
     if (title) memcpy(b + 1, title, strlen(title) < 24 ? strlen(title) : 24);
     txMsg(C_CREATE, b, 25); flushTx();
 }
-void netSendJoin(uint32_t id)
-{
-    uint8_t b[4] = { id & 255, (id >> 8) & 255, (id >> 16) & 255, id >> 24 };
-    txMsg(C_JOIN, b, 4); flushTx();
-}
+void netSendJoin(uint32_t id) { uint8_t b[4]; wr32(b, id); txMsg(C_JOIN, b, 4); flushTx(); }
 void netSendLeave(void)
 {
     txMsg(C_LEAVE, NULL, 0); flushTx();
     N.lobby.valid = 0;
     N.lobbySerial++;
+    N.inMatch = 0;
 }
 void netSendSettings(const uint8_t *d, int len)
 {
@@ -446,12 +569,23 @@ void netSendSettings(const uint8_t *d, int len)
 void netSendReady(int ready) { uint8_t b = ready ? 1 : 0; txMsg(C_READY, &b, 1); flushTx(); }
 void netSendStart(void) { txMsg(C_START, NULL, 0); flushTx(); }
 void netSendEnd(void) { txMsg(C_END, NULL, 0); flushTx(); }
-void netSendInput(const uint8_t *d, int len)
+void netSendBcast(const uint8_t *d, int len)
 {
-    if (len < 1) return;
-    if (len > 256) len = 256;
-    txMsg(C_INPUT, d, len);
-    flushTx();
+    if (len < 1 || len > NET_MAX_RELAY) return;
+    txMsg(C_BCAST, d, len); flushTx();
+}
+void netSendTo(int player, const uint8_t *d, int len)
+{
+    uint8_t b[NET_MAX_RELAY + 1];
+    if (len < 1 || len > NET_MAX_RELAY) return;
+    b[0] = (uint8_t)player;
+    memcpy(b + 1, d, len);
+    txMsg(C_TO, b, len + 1); flushTx();
+}
+void netSendToHost(const uint8_t *d, int len)
+{
+    if (len < 1 || len > NET_MAX_RELAY) return;
+    txMsg(C_TOHOST, d, len); flushTx();
 }
 
 const NetLobbyInfo *netLobbies(int *n) { if (n) *n = N.nLobbies; return N.lobbies; }
@@ -475,5 +609,6 @@ void netSetMatchSink(const NetMatchSink *sink)
 {
     if (sink) N.sink = *sink; else memset(&N.sink, 0, sizeof N.sink);
 }
+void netGetStats(NetStats *out) { if (out) *out = N.st; }
 
 #endif

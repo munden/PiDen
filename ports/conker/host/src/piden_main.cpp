@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -125,6 +126,37 @@ std::unique_ptr<ultramodern::renderer::RendererContext> conker::create_null_rend
     return piden::create_renderer(rdram, window, dev);
 }
 
+
+// PiDen's mods.ini switches the bundled mods (.nrm files built by build.sh, installed in <game dir>/mods/) through
+// CONKER_MOD_SKIP_INTRO / CONKER_MOD_SKIP_CUTSCENES / CONKER_MOD_CHEATS = 1 or 0. When any of them is set, the list of
+// enabled mods (mods.json in the config dir, the file upstream's launcher keeps) is written from them.
+static void write_mods_json() {
+    static const struct { const char* env; const char* id; } mods[] = {
+        {"CONKER_MOD_SKIP_INTRO", "conker_skip_intro"},
+        {"CONKER_MOD_SKIP_CUTSCENES", "conker_skip_any_cutscene"},
+        {"CONKER_MOD_CHEATS", "conker_cheats"},
+    };
+    bool any = false;
+    std::string list, order;
+    for (const auto& m : mods) {
+        // listed in mod_order = "known": the runtime enables a mod it has not seen before on its own
+        if (!order.empty()) order += ",";
+        order += std::string("\"") + m.id + "\"";
+    }
+    for (const auto& m : mods) {
+        const char* v = std::getenv(m.env);
+        if (!v) continue;
+        any = true;
+        if (std::strcmp(v, "1") == 0) {
+            if (!list.empty()) list += ",";
+            list += std::string("\"") + m.id + "\"";
+        }
+    }
+    if (!any) return;
+    std::ofstream f(recomp::get_config_path() / "mods.json", std::ios::trunc);
+    f << "{\"enabled_mods\":[" << list << "],\"latest_game_mode\":\"\",\"mod_order\":[" << order << "]}\n";
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     install_handlers();
@@ -177,6 +209,7 @@ int main(int argc, char** argv) {
 
     recomp::register_config_path(data_dir);
     std::filesystem::create_directories(recomp::get_config_path());
+    write_mods_json();
     piden::init_config();
 
     recomp::GameEntry game{};

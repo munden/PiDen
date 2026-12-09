@@ -1135,6 +1135,12 @@ static void contSnapshotFromKeyboard(void)
         g_contPad[i].stick_y = connected ? sy : 0;
         g_contPad[i].errno   = connected ? 0 : CONT_NO_RESPONSE_ERROR;
     }
+    /* PiDen online play (port/src/netmatch.c): during a match the local pad goes to the local player's seat and
+     * the other seats get the network pads. A no-op otherwise. */
+    {
+        extern void netMatchFilterPads(void *pads, void *status, u8 *connected, int nPads);
+        netMatchFilterPads(g_contPad, g_contStatus, &g_contConnected, MAXCONTROLLERS);
+    }
 }
 
 #pragma pop_macro("errno")

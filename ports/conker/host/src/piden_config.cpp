@@ -5,7 +5,9 @@
 //
 // Same licence as the upstream host (MIT); see ports/conker/README.md.
 
+#include <cstdio>
 #include <cstdlib>
+#include <strings.h>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -35,6 +37,31 @@ namespace {
     const std::string conker_detail_id = "conker_detail";
 }
 
+namespace {
+    // CONKER_OPT_<OPTION ID IN CAPITALS>=<choice> sets an enum option for this run (not written to the .json), which is
+    // how PiDen's mods.ini switches them: CONKER_OPT_CONKER_DETAIL=AlwaysHighest, CONKER_OPT_REMEMBER_CHEAT_CODES=On,
+    // CONKER_OPT_MP_CHARACTERS=12 (Original, 12 or 16). The numbers are the enum values of the upstream options.
+    void apply_env() {
+        struct Opt { const char* env; const char* id; std::vector<std::pair<const char*, uint32_t>> choices; };
+        const Opt opts[] = {
+            {"CONKER_OPT_CONKER_DETAIL", "conker_detail", {{"AlwaysHighest", 0}, {"Original", 1}}},
+            {"CONKER_OPT_REMEMBER_CHEAT_CODES", "remember_cheat_codes", {{"Off", 0}, {"On", 1}}},
+            {"CONKER_OPT_MP_CHARACTERS", "mp_characters", {{"Original", 0}, {"12", 1}, {"16", 2}}},
+        };
+        for (const Opt& o : opts) {
+            const char* v = std::getenv(o.env);
+            if (v == nullptr || !*v) continue;
+            recomp::config::Config* c = recompui::config::find_option_config(o.id);
+            if (c == nullptr) continue;
+            bool found = false;
+            for (auto& ch : o.choices) {
+                if (strcasecmp(ch.first, v) == 0) { c->set_option_value(o.id, ch.second); found = true; }
+            }
+            if (!found) fprintf(stderr, "[config] %s=%s: not a choice of %s\n", o.env, v, o.id);
+        }
+    }
+}
+
 namespace piden {
     // Called once after recomp::register_config_path().
     void init_config() {
@@ -56,6 +83,7 @@ namespace piden {
         for (auto& entry : registry()) {
             entry.second->load_config();
         }
+        apply_env();
     }
 }
 

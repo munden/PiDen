@@ -1,0 +1,25 @@
+diff --git a/host/src/conker.hpp b/host/src/conker.hpp
+index 48eb0f2..bb9e13c 100644
+--- a/host/src/conker.hpp
++++ b/host/src/conker.hpp
+@@ -209,7 +209,7 @@ namespace conker {
+     }
+ #endif
+ 
+-#if defined(CONKER_RT64)
++#if defined(CONKER_RT64) || defined(CONKER_PIDEN)
+     inline constexpr const char* program_name = "Conker's Bad Fur Day: Recompiled";
+     // The data folder's name (%LOCALAPPDATA%\<id>). CONKER_TEST_PROFILE=1 gives test
+     // runs their own ("ConkerRecompiledTest"), so they never touch the player's saves.
+diff --git a/host/src/widescreen.cpp b/host/src/widescreen.cpp
+--- a/host/src/widescreen.cpp
++++ b/host/src/widescreen.cpp
+@@ -560,7 +560,7 @@
+ // func_151D61B0, at its first instruction: $a0 is the picture it blurs. Returns 1 to skip it,
+ // for the pause's copy of the frame, which RT64 blurs (above).
+ extern "C" int conker_pause_skip_blur(uint8_t* rdram, recomp_context* ctx) {
+-#if defined(CONKER_RT64)
++#if defined(CONKER_RT64) || defined(CONKER_PIDEN)
+     const uint32_t picture = (uint32_t)MEM_W(0, (gpr)(int32_t)pause_picture);
+     return (picture != 0 && (uint32_t)ctx->r4 == picture) ? 1 : 0;
+ #else

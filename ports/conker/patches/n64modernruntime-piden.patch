@@ -1,0 +1,57 @@
+diff --git a/librecomp/include/librecomp/addresses.hpp b/librecomp/include/librecomp/addresses.hpp
+--- a/librecomp/include/librecomp/addresses.hpp
++++ b/librecomp/include/librecomp/addresses.hpp
+@@ -7,7 +7,9 @@
+ 
+ namespace recomp {
+     // 512GB (kseg0 size)
+-    constexpr size_t mem_size = 512ULL * 1024ULL * 1024ULL;
++    // PiDen: 48 MB (the game uses 8, the extended area 8-16 MB holds the PI handles and mod code, the heap the rest).
++    // 512 MB read/write made mprotect fail on a 512 MB board under the kernel's default overcommit heuristic.
++    constexpr size_t mem_size = 48ULL * 1024ULL * 1024ULL;
+     // 4GB (the full address space)
+     constexpr size_t allocation_size = 4096ULL * 1024ULL * 1024ULL;
+     // Reserved and never accessible on each side of it: a 16-bit offset's reach, rounded up to whole pages.
+diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -52,6 +52,9 @@
+ 
+ // Global variables
+ std::filesystem::path config_path;
++// PiDen: with RECOMP_ROM_IN_PLACE set, a ROM in the normal (big-endian, .z64) byte order is read from where it is
++// at run time instead of being copied into the config folder.
++static std::filesystem::path rom_in_place_path;
+ // Maps game_id to the game's entry.
+ std::unordered_map<std::u8string, recomp::GameEntry> game_roms {};
+ // The global mod context.
+@@ -204,7 +207,7 @@
+ }
+ 
+ bool check_stored_rom(const recomp::GameEntry& game_entry) {
+-    std::vector stored_rom_data = read_file(config_path / game_entry.stored_filename());
++    std::vector stored_rom_data = read_file(rom_in_place_path.empty() ? config_path / game_entry.stored_filename() : rom_in_place_path);
+ 
+     if (!rom_matches(stored_rom_data, game_entry)) {
+         // Incorrect hash, remove the stored ROM file if it exists.
+@@ -236,7 +239,8 @@
+         return false;
+     }
+     
+-    std::vector<uint8_t> stored_rom_data = read_file(config_path / find_it->second.stored_filename());
++    std::vector<uint8_t> stored_rom_data = read_file(rom_in_place_path.empty() ? config_path / find_it->second.stored_filename() : rom_in_place_path);
++    stored_rom_data.resize((stored_rom_data.size() + 3) & ~3);
+ 
+     if (!rom_matches(stored_rom_data, find_it->second)) {
+         // The ROM no longer has the right hash, delete it.
+@@ -414,6 +418,10 @@
+         }
+     }
+ 
++    if (byteswap_type == ByteswapType::NotByteswapped && std::getenv("RECOMP_ROM_IN_PLACE") != nullptr) {
++        rom_in_place_path = rom_path;
++        return recomp::RomValidationError::Good;
++    }
+     write_file(config_path / game_entry.stored_filename(), rom_data);
+     
+     return recomp::RomValidationError::Good;
