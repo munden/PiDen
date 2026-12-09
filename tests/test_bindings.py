@@ -61,6 +61,19 @@ class BindingTests(Env):
         self.assertEqual(self.eff("sm64")["a"], "pad:a")
         bindings.reset("default")  # nothing to do, no error
 
+    def test_game_defaults_layer(self):
+        from piden import bindings, paths
+
+        with open(os.path.join(paths.games_dir(), "sm64", "bindings.default"), "w") as f:
+            f.write("# game defaults\n[default]\nz = pad:righttrigger\nl =\na = pad:a, pad:x\n")
+        self.assertEqual(self.eff("sm64")["z"], "pad:righttrigger")
+        self.assertEqual(self.eff("sm64")["l"], "")
+        self.assertEqual(self.eff()["z"], "pad:lefttrigger, pad:leftshoulder")  # other scopes untouched
+        bindings.set_binding("default", "z", "pad:y")
+        self.assertEqual(self.eff("sm64")["z"], "pad:y")  # the owner's [default] wins over the game's file
+        bindings.set_binding("sm64", "a", "pad:b")
+        self.assertEqual(self.eff("sm64")["a"], "pad:b")
+
     def test_unbind_with_empty_value(self):
         from piden import bindings
 

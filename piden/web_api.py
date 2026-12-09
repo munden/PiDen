@@ -46,7 +46,7 @@ class Cached:
 
     def __init__(self, fn, ttl):
         self.fn, self.ttl = fn, ttl
-        self.value, self.at, self.busy = None, 0.0, False
+        self.value, self.at, self.busy = None, None, False  # at None: never fetched
         self.lock = threading.Lock()
 
     def _run(self):
@@ -59,9 +59,9 @@ class Cached:
 
     def get(self, first_wait=0.4):
         with self.lock:
-            stale = time.monotonic() - self.at > self.ttl
+            first = self.at is None
+            stale = first or time.monotonic() - self.at > self.ttl
             start = stale and not self.busy
-            first = self.at == 0.0
             if start:
                 self.busy = True
         if start:

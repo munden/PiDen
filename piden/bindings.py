@@ -1,4 +1,4 @@
-"""bindings.ini (defaults < [default] < [game id]) and gamecontrollerdb.txt (padmap)."""
+"""bindings.ini (defaults < game's bindings.default < [default] < [game id]) and gamecontrollerdb.txt (padmap)."""
 
 import os
 import re
@@ -108,14 +108,20 @@ def _check_scope(scope):
 
 
 def effective(scope=None):
-    """-> [(action, sources)] in canonical order: built-in defaults < [default] < [scope]."""
+    """-> [(action, sources)] in canonical order.
+
+    Built-in defaults < the game's own bindings.default < [default] < [scope], the same order the bridge uses.
+    """
     if scope in (None, "", "default"):
         scope = None
     else:
         _check_scope(scope)
     sections = ini.read(path())
     vals = dict(DEFAULTS)
-    layers = [sections.get("default", {})]
+    layers = []
+    if scope:
+        layers.append(ini.read(os.path.join(paths.games_dir(), scope, "bindings.default")).get("default", {}))
+    layers.append(sections.get("default", {}))
     if scope:
         layers.append(sections.get(scope, {}))
     for layer in layers:
