@@ -8,6 +8,7 @@
 Description=PiDen web remote
 Documentation=https://github.com/munden/PiDen
 After=network.target piden.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -22,7 +23,6 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 ExecStart=/usr/bin/python3 -s -m piden.web
 Restart=always
 RestartSec=2
-StartLimitIntervalSec=0
 PrivateTmp=yes
 ProtectControlGroups=yes
 ProtectKernelModules=yes

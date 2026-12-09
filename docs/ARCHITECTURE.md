@@ -28,7 +28,8 @@ This document is the contract between the components. If you change an interface
 | `install.sh` | One-shot installer / repair for the Pi. Idempotent. | bash |
 | `tools/` | Developer and PC-side scripts (cross builds, packaging, test harness). | |
 
-`bin/pidenctl` is a tiny sh wrapper: `exec python3 -I -m piden "$@"` with `PYTHONPATH` set to the repository root.
+`bin/pidenctl` is a tiny sh wrapper: `exec python3 -s -m piden "$@"` with `PYTHONPATH` set to the repository root
+(not `-I`: isolated mode ignores `PYTHONPATH`).
 
 ## Directories at run time
 
@@ -210,7 +211,7 @@ reload                         UI only: settings or game list changed, read them
 HELD bits: A=1 B=2 X=4 Y=8 LB=16 RB=32 BACK=64 START=128 UP=256 DOWN=512 LEFT=1024 RIGHT=2048 LSTICK=4096
 RSTICK=8192 GUIDE=16384. (Xbox layout names: A is the bottom face button.)
 
-## Web remote (`python3 -m piden.web`)
+## Web remote (`python3 -s -m piden.web`)
 
 Standard-library `ThreadingHTTPServer`. Serves `web/` and a JSON API under `/api/`. The page lets a phone or
 PC on the same network: see what is running, use an on-screen N64-style controller (and a hardware gamepad
