@@ -118,7 +118,7 @@ struct Screen {
     char title[96];
     char hints[160]; /* "A Select,B Back" */
     List list;
-    int has_list;
+    int has_list, no_title;
     int lx, ly, lw, lh;
     void (*on_select)(Screen *, int idx);
     int (*on_press)(Screen *, int btn, int sym); /* return 1 when consumed */
@@ -241,7 +241,11 @@ Screen *update_screen_new(void);
 Screen *perf_screen_new(void);
 Screen *system_screen_new(void);
 void gamepage_open(int game_index);
-void draw_badge(int x, int y, int status, int font);
+int draw_badge(int x, int y, int status, int font, int align);
+Screen *res_screen_new(const char *id, const char *name);
+Screen *mods_screen_new(const char *id, const char *name);
+Screen *about_screen_new(const char *id);
+int gamepage_is_top(const char *id);
 
 /* launching */
 int launch_game(const char *id); /* returns 0 on normal return; blocks while the game runs */

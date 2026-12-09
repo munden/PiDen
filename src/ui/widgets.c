@@ -276,8 +276,8 @@ void screen_draw(void) {
     float e = 1.0f - (1.0f - t) * (1.0f - t);
     gfx_set_alpha((int)(255 * e));
     gfx_set_offset((int)((1.0f - e) * 36.0f * (float)trans_dir), 0);
+    if (!s->no_title) screen_title_draw(s);
     if (s->has_list) {
-        screen_title_draw(s);
         list_draw(&s->list, s->lx, s->ly, s->lw, s->lh);
     }
     if (s->on_draw) s->on_draw(s);

@@ -77,7 +77,7 @@ endif()
 add_compile_definitions(CONKER_PIDEN)
 add_executable(conker ${CONKER_HOST_SOURCES} ${CONKER_MAIN_SOURCES})
 target_include_directories(conker PRIVATE
-    "${RT_DIR}/N64Recomp/include" "${REPO_ROOT}/RecompiledFuncs" "${HS}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    "${RT_DIR}/N64Recomp/include" "${REPO_ROOT}/RecompiledFuncs" "${CMAKE_CURRENT_SOURCE_DIR}/shim" "${HS}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(conker PRIVATE RecompiledFuncs librecomp ultramodern)
 if (NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     target_compile_options(conker PRIVATE -msse4.1)
