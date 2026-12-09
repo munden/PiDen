@@ -1,0 +1,81 @@
+diff --git a/src/pc/controller/controller_entry_point.c b/src/pc/controller/controller_entry_point.c
+index 34ca9ca..0e2ca62 100644
+--- a/src/pc/controller/controller_entry_point.c
++++ b/src/pc/controller/controller_entry_point.c
+@@ -8,15 +8,21 @@
+ #include "controller_keyboard.h"
+ #include "controller_sdl.h"
+ 
++extern struct ControllerAPI controller_piden;
++
+ // Analog camera movement by Pathétique (github.com/vrmiguel), y0shin and Mors
+ // Contribute or communicate bugs at github.com/vrmiguel/sm64-analog-camera
+ 
+ static struct ControllerAPI *controller_implementations[] = {
+     &controller_recorded_tas,
+-    #if defined(CAPI_SDL2) || defined(CAPI_SDL1)
++    #if defined(CAPI_SDL2)
++    &controller_piden,        // PiDen bridge (controller_piden.c): every pad, keyboard and web remote, instead of the two stock readers
++    #else
++    #if defined(CAPI_SDL1)
+     &controller_sdl,
+     #endif
+     &controller_keyboard,
++    #endif
+ };
+ 
+ s32 osContInit(UNUSED OSMesgQueue *mq, u8 *controllerBits, UNUSED OSContStatus *status) {
+diff --git a/src/pc/gfx/gfx_sdl2.c b/src/pc/gfx/gfx_sdl2.c
+index 243a704..df5188d 100644
+--- a/src/pc/gfx/gfx_sdl2.c
++++ b/src/pc/gfx/gfx_sdl2.c
+@@ -36,6 +36,11 @@
+ 
+ #include "src/pc/controller/controller_keyboard.h"
+ 
++#ifdef USE_GLES
++#include "src/pc/controller/piden_bridge.h"        // PiDen: render size, web remote picture
++#include "src/pc/controller/piden_scale_gles2.h"
++#endif
++
+ // TODO: figure out if this shit even works
+ #ifdef VERSION_EU
+ # define FRAMERATE 25
+@@ -205,6 +210,13 @@ static void gfx_sdl_main_loop(void (*run_one_game_iter)(void)) {
+ static void gfx_sdl_get_dimensions(uint32_t *width, uint32_t *height) {
+     int w, h;
+     SDL_GetWindowSize(wnd, &w, &h);
++#ifdef USE_GLES
++    if (ctx) {                                          // PiDen: a smaller render target, scaled up to the screen
++        int rw = 0, rh = 0;
++        pdb_scale_size(&rw, &rh);
++        if (pdb_scale_active()) { w = rw; h = rh; }
++    }
++#endif
+     if (width) *width = w;
+     if (height) *height = h;
+ }
+@@ -283,6 +295,9 @@ static void gfx_sdl_set_keyboard_callbacks(kb_callback_t on_key_down, kb_callbac
+ }
+ 
+ static bool gfx_sdl_start_frame(void) {
++#ifdef USE_GLES
++    pdb_scale_begin();                                  // PiDen: draw into the render target
++#endif
+     return true;
+ }
+ 
+@@ -306,6 +321,13 @@ static inline void sync_framerate_with_timer(void) {
+ static void gfx_sdl_swap_buffers_begin(void) {
+     // Swap after we finished rendering, only if this frame wasn't dropped.
+     // This will wait for vblank if vsync is enabled and then update our window with our render.
++#ifdef USE_GLES
++    {   // PiDen: answer the web remote's picture request, scale the render target up to the screen
++        int pw = 0, ph = 0;
++        SDL_GL_GetDrawableSize(wnd, &pw, &ph);
++        pdb_scale_end(pw, ph);
++    }
++#endif
+     SDL_GL_SwapWindow(wnd);
+ }
+ 

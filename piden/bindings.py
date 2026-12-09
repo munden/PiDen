@@ -96,9 +96,6 @@ def validate(action, value):
             raise PidenError("deadzone is a percentage from 0 to 50")
         return str(int(value))
     srcs = split_sources(value)
-    for s in srcs:
-        if action.startswith("key.") != s.startswith("key:"):
-            raise PidenError("%s takes %s sources" % (action, "key:" if action.startswith("key.") else "pad:"))
     return ", ".join(validate_source(s) for s in srcs)
 
 

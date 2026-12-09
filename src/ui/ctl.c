@@ -107,7 +107,7 @@ void env_init(void) {
     if ((e = getenv("PIDEN_RUN")) && *e) scpy(g_run, sizeof g_run, e);
     else snprintf(g_run, sizeof g_run, "/dev/shm/piden-%u", (unsigned)uid);
     if ((e = getenv("PIDENCTL")) && *e) scpy(g_ctl, sizeof g_ctl, e);
-    else snprintf(g_ctl, sizeof g_ctl, "%s/bin/pidenctl", g_home);
+    else { scpy(g_ctl, sizeof g_ctl, g_home); scat(g_ctl, sizeof g_ctl, "/bin/pidenctl"); }
     setenv("PIDEN_HOME", g_home, 1);
     setenv("PIDEN_CONFIG", g_config, 1);
     setenv("PIDEN_DATA", g_data, 1);

@@ -19,13 +19,13 @@ OC_PRESETS = (
     (
         "mild",
         "Mild (1.2 GHz)",
-        "1.2 GHz with a little extra voltage. Usually fine with a heat sink; the board runs warmer. Raising the voltage can void the warranty.",
+        "1.2 GHz with a little extra voltage. Usually fine with a heat sink; the board runs warmer..",
         {"arm_freq": "1200", "over_voltage": "2"},
     ),
     (
         "fast",
         "Fast (1.3 GHz)",
-        "1.3 GHz. Needs good cooling; may be unstable on some boards. Raising the voltage can void the warranty.",
+        "1.3 GHz. Needs good cooling; may be unstable on some boards..",
         {"arm_freq": "1300", "over_voltage": "4"},
     ),
 )

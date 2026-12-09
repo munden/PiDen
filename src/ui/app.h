@@ -176,6 +176,17 @@ void goto_settings(void);
 void reload_all(void);
 void combo_reload(void);
 void app_request_quit(void);
+void app_set_exit_code(int c);
+int app_sdl_up(void);
+void app_sdl_down(void);
+int shot_pending(void);
+int shot_done_take(void);
+int remote_prepare(void);
+void remote_cleanup(void);
+void write_ui_pid(void);
+void launch_start(const char *id);
+int script_load(const char *path);
+void script_tick(void);
 void take_shot_request(const char *path, int w);
 
 /* status polled for the top bar */
@@ -190,6 +201,8 @@ void status_update(void);
 /* input */
 typedef int (*RawHook)(const SDL_Event *e, void *ctx);
 void input_set_raw_hook(RawHook h, void *ctx);
+void pads_init(void);
+void pads_shutdown(void);
 int pads_count(void);
 void pads_rescan(void);
 SDL_Joystick *pad_joystick_n(int n);

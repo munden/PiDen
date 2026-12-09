@@ -10,8 +10,10 @@ def _p(name):
 
 
 def load(name, default):
+    import copy
     import json
 
+    default = copy.deepcopy(default)
     try:
         with open(_p(name), "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -21,7 +23,7 @@ def load(name, default):
             return merged
     except (OSError, ValueError):
         pass
-    return dict(default)
+    return default
 
 
 def save(name, data):
