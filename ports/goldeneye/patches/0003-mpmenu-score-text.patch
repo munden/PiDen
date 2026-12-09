@@ -1,0 +1,63 @@
+--- a/src/game/mpmenu.c
++++ b/src/game/mpmenu.c
+@@ -764,13 +764,13 @@
+     s32 textwidth;
+     s32 textheight;
+     s32 unused;
+-    u16 *text;
++    char text[16];
+     s16 viX;
+     s32 viY;
+ 
+-    sprintf(&text, "%d", points);
++    sprintf(text, "%d", points);
+ 
+-    textMeasure(&textheight, &textwidth, &text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
++    textMeasure(&textheight, &textwidth, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+ 
+     textX = x - (textwidth >> 1);
+     textY = y;
+@@ -780,37 +780,37 @@
+         case GREEN_NORMAL:
+             viX = viGetX();
+             viY = viGetY();
+-            gdl = textRender(gdl, &textX, &textY, &text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF00B0, viX, viY, 0, 0);
++            gdl = textRender(gdl, &textX, &textY, text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF00B0, viX, viY, 0, 0);
+             break;
+ 
+         case GREEN_HIGHLIGHT:
+             viX = viGetX();
+             viY = viGetY();
+-            gdl = textRenderOutlined(gdl, &textX, &textY, &text, ptrFontBankGothicChars, ptrFontBankGothic, 0xA0FFA0F0, 0x7000A0, viX, viY, 0, 0);
++            gdl = textRenderOutlined(gdl, &textX, &textY, text, ptrFontBankGothicChars, ptrFontBankGothic, 0xA0FFA0F0, 0x7000A0, viX, viY, 0, 0);
+             break;
+ 
+         case RED_NORMAL:
+             viX = viGetX();
+             viY = viGetY();
+-            gdl = textRender(gdl, &textX, &textY, &text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF4040B0, viX, viY, 0, 0);
++            gdl = textRender(gdl, &textX, &textY, text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF4040B0, viX, viY, 0, 0);
+             break;
+ 
+         case RED_HIGHLIGHT:
+             viX = viGetX();
+             viY = viGetY();
+-            gdl = textRenderOutlined(gdl, &textX, &textY, &text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFFA0A0F0, 0x700000A0, viX, viY, 0, 0);
++            gdl = textRenderOutlined(gdl, &textX, &textY, text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFFA0A0F0, 0x700000A0, viX, viY, 0, 0);
+             break;
+ 
+         case BLUE_NORMAL:
+             viX = viGetX();
+             viY = viGetY();
+-            gdl = textRender(gdl, &textX, &textY, &text, ptrFontBankGothicChars, ptrFontBankGothic, 0x4040FFB0, viX, viY, 0, 0);
++            gdl = textRender(gdl, &textX, &textY, text, ptrFontBankGothicChars, ptrFontBankGothic, 0x4040FFB0, viX, viY, 0, 0);
+             break;
+ 
+         case BLUE_HIGHLIGHT:
+             viX = viGetX();
+             viY = viGetY();
+-            gdl = textRenderOutlined(gdl, &textX, &textY, &text, ptrFontBankGothicChars, ptrFontBankGothic, 0xA0A0FFF0, 0x70A0, viX, viY, 0, 0);
++            gdl = textRenderOutlined(gdl, &textX, &textY, text, ptrFontBankGothicChars, ptrFontBankGothic, 0xA0A0FFF0, 0x70A0, viX, viY, 0, 0);
+             break;
+     }
+ 

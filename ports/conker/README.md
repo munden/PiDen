@@ -95,7 +95,7 @@ Binary: 12.3 MB stripped aarch64 (12.9 MB x86_64).
 - Mods (upstream's own, built by `build.sh` into `OUTDIR/mods/`; copy to `<dir>/mods/`): `skip_intro` (id `conker_skip_intro`, boots to the
   save-file screen), `skip_cutscenes` (`conker_skip_any_cutscene`), `cheats` (`conker_cheats`). Switch with `CONKER_MOD_SKIP_INTRO=1`,
   `CONKER_MOD_SKIP_CUTSCENES=1`, `CONKER_MOD_CHEATS=1` (0 = off; if any is set, the program writes `mods.json`, which is also what upstream's
-  launcher keeps). skip_intro verified: it loads, the menu appears about 15 s after start. skip_cutscenes and cheats load; their effect is not checked.
+  launcher keeps). Verified: skip_intro (the save screen appears about 15 s after start); skip_cutscenes (L = the bridge's `back` button: in the first scene after START the scene id changed from 0x18 to 0x29 about 10 s after pressing L, while without the mod it stayed 0x18 for 130 s); cheats (player health byte 3 without the mod, 6 with it; lives and wallet not checked).
 - Options, `<dir>/general.json graphics.json sound.json` or env for one run: `CONKER_OPT_CONKER_DETAIL=AlwaysHighest|Original`,
   `CONKER_OPT_REMEMBER_CHEAT_CODES=On|Off`, `CONKER_OPT_MP_CHARACTERS=Original|12|16`; `sound.json`: `music_volume`, `effects_volume`,
   `speech_volume` (0..100), `sound_mode` (`Stereo|Mono|Headphones`) (loaded, effect not checked).

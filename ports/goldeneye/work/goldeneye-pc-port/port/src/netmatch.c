@@ -490,6 +490,17 @@ static void debugCommands(void)
             }
         } else if (!strncmp(line, "tp", 2) && sscanf(line + 2, "%f %f %f", &x, &y, &z) == 3) {
             placePlayer(M.me, x, y, z, 1);
+        } else if (!strncmp(line, "setkills", 8)) {
+            int kk, vv, nn;
+            if (M.isHost && sscanf(line + 8, "%d %d %d", &kk, &vv, &nn) == 3 && kk >= 0 && kk < M.n && vv >= 0 && vv < M.n)
+                g_playerPlayerData[kk].kill_counts[vv] = (s32)nn;
+        } else if (!strncmp(line, "score", 5)) {
+            extern s32 get_points_for_mp_player(s32);
+            int k;
+            for (k = 0; k < M.n; k++)
+                sysLogPrintf(LOG_NOTE, "netdbg: points[%d] = %d  ggowner %d order %d flag %d tok %d", k, (int)get_points_for_mp_player(k),
+                             (int)g_playerPlayerData[k].killed_gg_owner_count, (int)g_playerPlayerData[k].order_out_in_yolt,
+                             (int)g_playerPlayerData[k].flag_counter, (int)g_playerPlayerData[k].have_token_or_goldengun);
         } else if (!strncmp(line, "items", 5)) {
             PropRecord *pr; int total = 0;
             for (pr = g_ActivePropsHead; pr; pr = pr->next) {
@@ -633,6 +644,12 @@ static void matchTick(void)
             netSetMatchSink(NULL);
             sysLogPrintf(LOG_NOTE, "netmatch: left the stage");
         }
+        return;
+    }
+
+    /* without the server nobody can reach anybody: leave the stage, the lobby code then shows the connection error */
+    if (M.phase == 2 && !g_gameOverFlag && netState() != NETC_ONLINE) {
+        netMatchAbort("The connection to the server was lost.");
         return;
     }
 
