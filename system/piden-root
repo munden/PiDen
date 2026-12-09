@@ -1,0 +1,387 @@
+#!/bin/sh
+# piden-root: the one program the PiDen user may run as root (through sudo, see /etc/sudoers.d/piden).
+#
+#   piden-root nmcli ARGS...          exec /usr/bin/nmcli ARGS...
+#   piden-root oc stock|mild|fast     write the overclock block of /boot/firmware/config.txt
+#   piden-root oc-get                 print stock|mild|fast|custom
+#   piden-root reboot | poweroff
+#   piden-root restart-ui | restart-web
+#   piden-root self-update-system REPO
+#                                     install the systemd units and the udev rule from REPO/system after
+#                                     validating them, regenerate the sudoers file. Does NOT replace this
+#                                     helper (that needs install.sh in a terminal): it only reports a difference.
+#
+# Every argument is treated as hostile. No argument ever reaches a shell.
+#
+# Test hooks, honoured ONLY when this program does not run as root:
+#   PIDEN_ROOT_CONFIG_TXT   path of config.txt
+#   PIDEN_ROOT_CONF         path of piden.conf
+#   PIDEN_ROOT_TEST_ROOT    directory that prefixes every destination of self-update-system; systemctl,
+#                           udevadm and friends are printed instead of run
+#   SUDO_UID                (sudo sets it for real runs)
+
+# shellcheck disable=SC2015
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+unset IFS ENV BASH_ENV CDPATH
+umask 022
+
+MARK_BEGIN='# >>> piden overclock'
+MARK_END='# <<< piden overclock'
+HELPER_PATH=/usr/local/sbin/piden-root
+
+die() { echo "piden-root: $*" >&2; exit 1; }
+
+if [ "$(id -u)" = 0 ]; then
+    CONFIG_TXT=/boot/firmware/config.txt
+    CONF=/etc/piden.conf
+    TEST_ROOT=
+else
+    CONFIG_TXT=${PIDEN_ROOT_CONFIG_TXT:-/boot/firmware/config.txt}
+    CONF=${PIDEN_ROOT_CONF:-/etc/piden.conf}
+    TEST_ROOT=${PIDEN_ROOT_TEST_ROOT:-}
+fi
+
+# Run a system command, or only print it in test mode.
+sysrun() {
+    if [ -n "$TEST_ROOT" ]; then
+        echo "+ $*"
+    else
+        "$@"
+    fi
+}
+
+# ---------------------------------------------------------------------------------------------
+# overclock
+# ---------------------------------------------------------------------------------------------
+
+oc_lines() {
+    case $1 in
+        stock) ;;
+        mild) printf 'arm_freq=1200\nover_voltage=2\n' ;;
+        fast) printf 'arm_freq=1300\nover_voltage=4\n' ;;
+    esac
+}
+
+oc_check_file() {
+    [ -f "$CONFIG_TXT" ] || die "$CONFIG_TXT not found"
+    [ ! -L "$CONFIG_TXT" ] || die "$CONFIG_TXT is a symbolic link; refusing"
+}
+
+# Exit status 0 when the markers are absent or well formed (at most one pair, in order).
+oc_markers_ok() {
+    LC_ALL=C awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+        function strip(s) { sub(/\r$/, "", s); sub(/[ \t]+$/, "", s); return s }
+        { t = strip($0) }
+        t == b { nb++; if (inblock || nb > 1) bad = 1; inblock = 1 }
+        t == e { ne++; if (!inblock || ne > 1) bad = 1; inblock = 0 }
+        END { if (inblock || nb != ne) bad = 1; exit bad ? 1 : 0 }
+    ' "$CONFIG_TXT"
+}
+
+oc_get() {
+    oc_check_file
+    oc_markers_ok || die "the piden overclock markers in $CONFIG_TXT are damaged; fix by hand"
+    LC_ALL=C awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+        function strip(s) { sub(/\r$/, "", s); sub(/[ \t]+$/, "", s); return s }
+        { t = strip($0) }
+        t == b { inblock = 1; found = 1; next }
+        t == e { inblock = 0; next }
+        inblock {
+            if (t ~ /^arm_freq=/) f = substr(t, 10)
+            else if (t ~ /^over_voltage=/) v = substr(t, 14)
+            else if (t != "" && t != "[all]") other = 1
+        }
+        END {
+            if (!found) print "stock"
+            else if (other) print "custom"
+            else if (f == "1200" && v == "2") print "mild"
+            else if (f == "1300" && v == "4") print "fast"
+            else print "custom"
+        }
+    ' "$CONFIG_TXT"
+}
+
+oc_set() {
+    preset=$1
+    case $preset in stock | mild | fast) ;; *) die "unknown preset (stock, mild, fast)" ;; esac
+    oc_check_file
+    oc_markers_ok || die "the piden overclock markers in $CONFIG_TXT are damaged; fix by hand"
+
+    dir=$(dirname -- "$CONFIG_TXT")
+    tmp=$(mktemp "$CONFIG_TXT.piden-new.XXXXXX") || die "cannot create a temporary file next to config.txt"
+    trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
+
+    crlf=0
+    if head -n 1 -- "$CONFIG_TXT" | LC_ALL=C grep -q "$(printf '\r')\$"; then crlf=1; fi
+
+    # 1. copy everything except the old block; make sure the last line is terminated
+    LC_ALL=C awk -v b="$MARK_BEGIN" -v e="$MARK_END" -v crlf="$crlf" '
+        function strip(s) { sub(/\r$/, "", s); sub(/[ \t]+$/, "", s); return s }
+        FNR == NR { n = NR; next }
+        { t = strip($0) }
+        t == b { skip = 1; next }
+        t == e { skip = 0; next }
+        skip { next }
+        {
+            line = $0
+            if (crlf && FNR == n && line !~ /\r$/) line = line "\r"
+            print line
+        }
+    ' "$CONFIG_TXT" "$CONFIG_TXT" >"$tmp" || die "cannot rewrite config.txt"
+
+    # 2. append the new block at the very end
+    if [ "$preset" != stock ]; then
+        if [ "$crlf" = 1 ]; then eol=$(printf '\r'); else eol=; fi
+        {
+            printf '%s%s\n' "$MARK_BEGIN" "$eol"
+            printf '[all]%s\n' "$eol"
+            oc_lines "$preset" | while IFS= read -r l; do printf '%s%s\n' "$l" "$eol"; done
+            printf '%s%s\n' "$MARK_END" "$eol"
+        } >>"$tmp"
+    fi
+
+    if cmp -s -- "$tmp" "$CONFIG_TXT"; then
+        echo "unchanged"
+        return 0
+    fi
+
+    [ -e "$CONFIG_TXT.piden-bak" ] || cp -p -- "$CONFIG_TXT" "$CONFIG_TXT.piden-bak" || die "cannot write the backup"
+    chmod --reference="$CONFIG_TXT" -- "$tmp" 2>/dev/null || true
+    chown --reference="$CONFIG_TXT" -- "$tmp" 2>/dev/null || true
+    sync -- "$tmp" 2>/dev/null || sync
+    mv -f -- "$tmp" "$CONFIG_TXT" || die "cannot replace config.txt"
+    sync -f -- "$dir" 2>/dev/null || sync
+    trap - EXIT HUP INT TERM
+    echo "ok: $preset (takes effect after a reboot)"
+}
+
+# ---------------------------------------------------------------------------------------------
+# self-update-system
+# ---------------------------------------------------------------------------------------------
+
+conf_get() { # KEY -> value, only strictly formed lines count; first one wins
+    LC_ALL=C awk -F= -v k="$1" '
+        $1 == k && $0 ~ /^[a-z]+=[A-Za-z0-9._\/-]+$/ { print substr($0, length(k) + 2); exit }
+    ' "$CONF"
+}
+
+ALLOWED_GROUPS='video render input audio netdev bluetooth'
+
+# Is every word of $1 an allowed group name?
+groups_ok() {
+    for g in $1; do
+        case " $ALLOWED_GROUPS " in *" $g "*) ;; *) return 1 ;; esac
+    done
+}
+
+# unit_ok FILE KIND(ui|web) USER UID REPO
+unit_ok() {
+    f=$1 kind=$2 u=$3 id=$4 repo=$5
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in '' | '#'*) continue ;; esac
+        case $line in
+            '[Unit]' | '[Service]' | '[Install]') continue ;;
+            '['*) echo "unknown section: $line" >&2; return 1 ;;
+            *=*) ;;
+            *) echo "not a key=value line: $line" >&2; return 1 ;;
+        esac
+        key=${line%%=*}
+        val=${line#*=}
+        case $val in
+            *[!A-Za-z0-9._:/=@,\ -]*) echo "forbidden character in: $line" >&2; return 1 ;;
+        esac
+        ok=0
+        case $key in
+            Description | Documentation) ok=1 ;;
+            After | Before | Wants | Conflicts | WantedBy)
+                # unit names only
+                case $val in *[!A-Za-z0-9._@\ -]*) ok=0 ;; *) ok=1 ;; esac ;;
+            Type) case $val in simple | exec) ok=1 ;; esac ;;
+            Restart) [ "$val" = always ] && ok=1 ;;
+            RestartSec | TimeoutStopSec | StartLimitIntervalSec)
+                case $val in '' | *[!0-9]*) ;; *) ok=1 ;; esac ;;
+            User) [ "$val" = "$u" ] && ok=1 ;;
+            PAMName) [ "$val" = login ] && ok=1 ;;
+            TTYPath) [ "$val" = /dev/tty1 ] && ok=1 ;;
+            TTYReset | TTYVHangup | TTYVTDisallocate) [ "$val" = yes ] && ok=1 ;;
+            StandardInput) case $val in tty | null) ok=1 ;; esac ;;
+            StandardOutput | StandardError) [ "$val" = journal ] && ok=1 ;;
+            UtmpIdentifier) [ "$val" = tty1 ] && ok=1 ;;
+            UtmpMode) [ "$val" = user ] && ok=1 ;;
+            SupplementaryGroups) groups_ok "$val" && ok=1 ;;
+            WorkingDirectory) [ "$val" = "$repo" ] && ok=1 ;;
+            AmbientCapabilities) [ "$val" = CAP_NET_BIND_SERVICE ] && ok=1 ;;
+            PrivateTmp | ProtectControlGroups | ProtectKernelModules | ProtectKernelLogs | ProtectClock | \
+                ProtectHostname | RestrictRealtime | LockPersonality | MemoryDenyWriteExecute)
+                [ "$val" = yes ] && ok=1 ;;
+            Environment)
+                case $val in
+                    SDL_VIDEODRIVER=kmsdrm | SDL_AUDIODRIVER=alsa | PYTHONDONTWRITEBYTECODE=1) ok=1 ;;
+                    "PIDEN_HOME=$repo" | "PYTHONPATH=$repo" | "XDG_RUNTIME_DIR=/run/user/$id") ok=1 ;;
+                esac ;;
+            ExecStart)
+                case $kind in
+                    ui) [ "$val" = "$repo/bin/piden-ui" ] && ok=1 ;;
+                    web) [ "$val" = "/usr/bin/python3 -s -m piden.web" ] && ok=1 ;;
+                esac ;;
+        esac
+        if [ "$ok" != 1 ]; then
+            echo "line not allowed in $kind unit: $line" >&2
+            return 1
+        fi
+    done <"$f"
+}
+
+# Only plain "match, assign GROUP/MODE/uaccess" lines.
+rules_ok() {
+    f=$1
+    item='(SUBSYSTEM|KERNEL|ENV\{[A-Z_0-9]+\}|ATTRS\{idVendor\}|ATTRS\{idProduct\})==\"[][A-Za-z0-9_*?.:-]*\"'
+    act='(GROUP=\"(input|video|audio|render)\"|MODE=\"0[0-7]{3}\"|TAG\+=\"uaccess\")'
+    re="^$item(, *$item)*(, *$act)+\$"
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in '' | '#'*) continue ;; esac
+        if ! printf '%s\n' "$line" | LC_ALL=C grep -Eq "$re"; then
+            echo "udev rule line not allowed: $line" >&2
+            return 1
+        fi
+    done <"$f"
+}
+
+# put SRC DEST MODE -> prints "updated NAME" or "unchanged NAME"; sets CHANGED=1 when it wrote.
+put() {
+    psrc=$1 pdest=$2 pmode=$3
+    name=$(basename -- "$pdest")
+    if [ -f "$pdest" ] && cmp -s -- "$psrc" "$pdest"; then
+        echo "unchanged $name"
+        return 0
+    fi
+    mkdir -p -- "$(dirname -- "$pdest")"
+    new="$pdest.piden-new"
+    rm -f -- "$new"
+    if [ -z "$TEST_ROOT" ]; then
+        install -o root -g root -m "$pmode" -- "$psrc" "$new" || die "cannot write $new"
+    else
+        install -m "$pmode" -- "$psrc" "$new" || die "cannot write $new"
+    fi
+    mv -f -- "$new" "$pdest" || die "cannot move $new into place"
+    echo "updated $name"
+    CHANGED=1
+}
+
+self_update() {
+    repo_arg=$1
+    [ -r "$CONF" ] || die "$CONF is missing; run install.sh"
+    cuser=$(conf_get user)
+    cuid=$(conf_get uid)
+    chome=$(conf_get home)
+    crepo=$(conf_get repo)
+    [ -n "$cuser" ] && [ -n "$cuid" ] && [ -n "$chome" ] && [ -n "$crepo" ] || die "$CONF is incomplete"
+    case $cuid in *[!0-9]*) die "bad uid in $CONF" ;; esac
+    [ "$cuid" -ne 0 ] || die "refusing to install for uid 0"
+
+    sudo_uid=${SUDO_UID:-}
+    case $sudo_uid in '' | *[!0-9]*) die "must be run through sudo (SUDO_UID missing)" ;; esac
+    [ "$sudo_uid" = "$cuid" ] || die "caller (uid $sudo_uid) is not the PiDen user (uid $cuid)"
+
+    repo=$(realpath -e -- "$repo_arg" 2>/dev/null) || die "no such directory: $repo_arg"
+    [ "$repo" = "$(realpath -e -- "$crepo" 2>/dev/null)" ] || die "$repo is not the repository recorded in $CONF"
+    [ -d "$repo" ] && [ "$(stat -c %u -- "$repo")" = "$cuid" ] || die "$repo is not owned by the PiDen user"
+    src=$repo/system
+    [ -d "$src" ] && [ ! -L "$src" ] || die "$src is not a plain directory"
+
+    # one read of every input into a root-owned scratch directory, then validate and install the copies
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/piden-root.XXXXXX") || die "mktemp failed"
+    trap 'rm -rf -- "$scratch"' EXIT HUP INT TERM
+    for f in piden.service.in piden-web.service.in 70-piden.rules; do
+        [ -f "$src/$f" ] && [ ! -L "$src/$f" ] || die "$src/$f is missing or not a regular file"
+        [ "$(stat -c %s -- "$src/$f")" -le 16384 ] || die "$f is too large"
+        cat -- "$src/$f" >"$scratch/$f" || die "cannot read $f"
+    done
+
+    # groups that exist on this machine (the repository cannot influence this list)
+    grp=
+    for g in $ALLOWED_GROUPS; do
+        if getent group "$g" >/dev/null 2>&1; then grp="$grp${grp:+ }$g"; fi
+    done
+
+    for k in piden piden-web; do
+        sed -e "s|@USER@|$cuser|g" -e "s|@UID@|$cuid|g" -e "s|@HOME@|$chome|g" \
+            -e "s|@REPO@|$repo|g" -e "s|@GROUPS@|$grp|g" \
+            "$scratch/$k.service.in" >"$scratch/$k.service"
+        if grep -q '@[A-Z]*@' "$scratch/$k.service"; then die "$k.service.in has an unknown placeholder"; fi
+    done
+    unit_ok "$scratch/piden.service" ui "$cuser" "$cuid" "$repo" || die "piden.service.in rejected"
+    unit_ok "$scratch/piden-web.service" web "$cuser" "$cuid" "$repo" || die "piden-web.service.in rejected"
+    rules_ok "$scratch/70-piden.rules" || die "70-piden.rules rejected"
+
+    printf '# Managed by PiDen (piden-root self-update-system). Do not edit.\n%s ALL=(root) NOPASSWD: %s\n' \
+        "$cuser" "$HELPER_PATH" >"$scratch/sudoers"
+    if command -v visudo >/dev/null 2>&1; then
+        visudo -cf "$scratch/sudoers" >/dev/null || die "generated sudoers file does not validate"
+    elif [ -z "$TEST_ROOT" ]; then
+        die "visudo not found"
+    fi
+
+    CHANGED=0
+    SYSTEMD_CHANGED=0
+    RULES_CHANGED=0
+    put "$scratch/piden.service" "$TEST_ROOT/etc/systemd/system/piden.service" 0644
+    [ "$CHANGED" = 1 ] && SYSTEMD_CHANGED=1
+    CHANGED=0
+    put "$scratch/piden-web.service" "$TEST_ROOT/etc/systemd/system/piden-web.service" 0644
+    [ "$CHANGED" = 1 ] && SYSTEMD_CHANGED=1
+    CHANGED=0
+    put "$scratch/70-piden.rules" "$TEST_ROOT/etc/udev/rules.d/70-piden.rules" 0644
+    [ "$CHANGED" = 1 ] && RULES_CHANGED=1
+    put "$scratch/sudoers" "$TEST_ROOT/etc/sudoers.d/piden" 0440
+
+    [ "$SYSTEMD_CHANGED" = 1 ] && sysrun systemctl daemon-reload
+    if [ "$RULES_CHANGED" = 1 ]; then
+        sysrun udevadm control --reload
+        sysrun udevadm trigger --subsystem-match=input --action=change
+    fi
+
+    if [ -f "$src/piden-root" ] && [ -f "$TEST_ROOT$HELPER_PATH" ] && ! cmp -s -- "$src/piden-root" "$TEST_ROOT$HELPER_PATH"; then
+        echo "note: system/piden-root differs from $HELPER_PATH; run $repo/install.sh in a terminal to update the helper"
+    fi
+    echo ok
+}
+
+# ---------------------------------------------------------------------------------------------
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case $cmd in
+    nmcli)
+        [ -x /usr/bin/nmcli ] || die "nmcli is not installed"
+        exec /usr/bin/nmcli "$@"
+        ;;
+    oc)
+        [ $# -eq 1 ] || die "usage: oc stock|mild|fast"
+        oc_set "$1"
+        ;;
+    oc-get)
+        [ $# -eq 0 ] || die "usage: oc-get"
+        oc_get
+        ;;
+    reboot | poweroff)
+        [ $# -eq 0 ] || die "usage: $cmd"
+        sysrun systemctl "$cmd"
+        ;;
+    restart-ui)
+        [ $# -eq 0 ] || die "usage: restart-ui"
+        sysrun systemctl --no-block restart piden.service
+        ;;
+    restart-web)
+        [ $# -eq 0 ] || die "usage: restart-web"
+        sysrun systemctl --no-block restart piden-web.service
+        ;;
+    self-update-system)
+        [ $# -eq 1 ] || die "usage: self-update-system REPO"
+        self_update "$1"
+        ;;
+    *)
+        die "usage: piden-root nmcli ARGS... | oc PRESET | oc-get | reboot | poweroff | restart-ui | restart-web | self-update-system REPO"
+        ;;
+esac

@@ -1,0 +1,19 @@
+#!/bin/sh
+# pidenctl: wrapper around `python3 -m piden`. Resolves symlinks to find the repository root.
+# Not `python3 -I`: isolated mode ignores PYTHONPATH, so the package could not be found; `-s` keeps the
+# per-user site directory out instead.
+self=$0
+while [ -h "$self" ]; do
+    dir=$(cd "$(dirname "$self")" && pwd)
+    link=$(readlink "$self")
+    case $link in
+        /*) self=$link ;;
+        *) self=$dir/$link ;;
+    esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd -P)
+PIDEN_HOME=${PIDEN_HOME:-$root}
+export PIDEN_HOME
+PYTHONPATH=$root
+export PYTHONPATH
+exec python3 -s -m piden "$@"

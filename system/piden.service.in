@@ -1,0 +1,39 @@
+# PiDen menu: the console front end, on the first virtual terminal, as the PiDen user.
+# Template: install.sh / "piden-root self-update-system" fill in @USER@ @UID@ @REPO@ @GROUPS@
+# and refuse anything outside a short list of directives (see system/piden-root).
+[Unit]
+Description=PiDen menu
+Documentation=https://github.com/munden/PiDen
+After=systemd-user-sessions.service plymouth-quit-wait.service systemd-logind.service getty@tty1.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+# PAMName=login makes systemd open a real logind session on seat0 / tty1 for the user. That gives the
+# menu the DRM master rights and the /dev/dri, /dev/input and /dev/snd access of the active session, and
+# creates /run/user/@UID@ (XDG_RUNTIME_DIR). The supplementary groups are the fallback for the same access.
+PAMName=login
+SupplementaryGroups=@GROUPS@
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+WorkingDirectory=@REPO@
+Environment=SDL_VIDEODRIVER=kmsdrm
+Environment=SDL_AUDIODRIVER=alsa
+Environment=PIDEN_HOME=@REPO@
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+ExecStart=@REPO@/bin/piden-ui
+Restart=always
+RestartSec=2
+TimeoutStopSec=8
+
+[Install]
+WantedBy=multi-user.target

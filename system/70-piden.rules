@@ -1,0 +1,11 @@
+# PiDen: game controllers (evdev) are readable and writable (rumble) by the "input" group.
+# This is already the Debian default for /dev/input/event*; the rule makes it explicit and survives changes.
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ENV{ID_INPUT_JOYSTICK}=="1", GROUP="input", MODE="0660"
+#
+# No hidraw rule on purpose. SDL falls back to the kernel drivers (hid-playstation, hid-nintendo, xpad) through
+# evdev when /dev/hidraw* is not accessible, and that path gives buttons, sticks and rumble. Opening hidraw would
+# switch SDL to its own HIDAPI drivers, which fight the kernel driver for some pads. If you want it anyway
+# (untested on the device), add a line like:
+#   KERNEL=="hidraw*", ATTRS{idVendor}=="054c", GROUP="input", MODE="0660"
+# NOTE: "piden-root self-update-system" only accepts lines of the form  MATCH==..., GROUP=/MODE=/TAG+="uaccess";
+# RUN, PROGRAM, IMPORT and friends are refused.
