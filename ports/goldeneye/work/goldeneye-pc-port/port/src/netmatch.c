@@ -648,7 +648,7 @@ static void matchTick(void)
     }
 
     /* without the server nobody can reach anybody: leave the stage, the lobby code then shows the connection error */
-    if (M.phase == 2 && !g_gameOverFlag && netState() != NETC_ONLINE) {
+    if (M.phase == 2 && !g_gameOverFlag && netState() != NETC_ONLINE && !getenv("GE_NET_LOCALTEST")) {
         netMatchAbort("The connection to the server was lost.");
         return;
     }
