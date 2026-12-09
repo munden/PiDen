@@ -1,0 +1,26 @@
+[package]
+name = "pw64-pi"
+description = "PiDen front end for the Pilotwings 64 native port: SDL2 + OpenGL ES 2.0 renderer for pw64-gfx's Frame, SDL audio, PiDen bridge"
+version = "0.1.0"
+edition.workspace = true
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "pilotwings-pi"
+path = "src/main.rs"
+
+[dependencies]
+# The decomp's C (kernel + app), relocatable (vaddr regions), as on arm64 / Android upstream.
+pw64-game = { path = "../pw64-game", default-features = false, features = ["static", "reloc"] }
+pw64-platform = { path = "../pw64-platform" }
+# Interpreter only: no wgpu.
+pw64-gfx = { path = "../pw64-gfx", default-features = false }
+pw64-audio = { path = "../pw64-audio", default-features = false }
+pw64-formats.workspace = true
+pw64-rom.workspace = true
+libc.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+# pw64-game exports the link args of its fixed base (empty in a reloc build).

@@ -73,6 +73,7 @@ if (CONKER_GLES2)
 else()
     set(CONKER_MAIN_SOURCES ${HS}/main.cpp ${HS}/null_renderer.cpp)
 endif()
+list(APPEND CONKER_MAIN_SOURCES src/piden_config.cpp)
 
 add_compile_definitions(CONKER_PIDEN)
 add_executable(conker ${CONKER_HOST_SOURCES} ${CONKER_MAIN_SOURCES})

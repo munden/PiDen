@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#101218">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PiDen">
+<title>PiDen remote</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="tab-now-active">
+<div id="banner" class="banner" role="alert" hidden>Lost the connection to PiDen. Trying again...</div>
+
+<header id="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><span>PiDen</span></div>
+  <nav id="tabs" aria-label="Sections">
+    <button type="button" class="tabbtn active" data-tab="now"><span class="ico">&#9654;</span><span>Controller</span></button>
+    <button type="button" class="tabbtn" data-tab="games"><span class="ico">&#9638;</span><span>Games</span></button>
+    <button type="button" class="tabbtn" data-tab="files"><span class="ico">&#8679;</span><span>Files</span></button>
+    <button type="button" class="tabbtn" data-tab="settings"><span class="ico">&#9881;</span><span>Settings</span></button>
+  </nav>
+  <div class="head-right">
+    <span id="chip" class="chip">Connecting</span>
+    <button type="button" id="back-top" class="btn danger small" hidden>Back to menu</button>
+  </div>
+</header>
+
+<main id="main">
+  <section id="tab-now" class="tab" data-tab="now">
+    <div class="nowbar card">
+      <div class="nowtext">
+        <span class="label">On the screen</span>
+        <strong id="now-what">Checking...</strong>
+        <span id="now-sub" class="dim"></span>
+      </div>
+      <button type="button" id="btn-back" class="btn danger big">Back to menu</button>
+    </div>
+
+    <div class="stage" id="stage">
+      <img id="preview" alt="Preview of the screen" hidden>
+      <div id="preview-msg" class="preview-msg" hidden></div>
+    </div>
+    <div class="previewbar" id="previewbar">
+      <label class="check"><input type="checkbox" id="pv-on"><span>Show preview</span></label>
+      <label class="sel"><span>Size</span>
+        <select id="pv-size"><option value="320">Small</option><option value="480">Medium</option><option value="640">Large</option></select></label>
+      <label class="sel"><span>Speed</span>
+        <select id="pv-rate"><option value="1">1 per second</option><option value="2">2 per second</option><option value="4">4 per second</option><option value="7">7 per second</option><option value="10">10 per second</option></select></label>
+    </div>
+
+    <div class="padtools">
+      <label class="sel"><span>Player</span>
+        <select id="player"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option></select></label>
+      <span id="pad-link" class="dim small">Controller link: starting</span>
+      <span id="pad-gp" class="dim small" hidden></span>
+      <button type="button" id="btn-full" class="btn small" hidden>Full screen</button>
+    </div>
+
+    <div id="pad" class="pad" aria-label="On-screen controller">
+      <div class="shoulders">
+        <div class="key wide" data-btn="l">L</div>
+        <div class="key wide" data-btn="z">Z</div>
+        <div class="grow"></div>
+        <div class="key wide" data-btn="r">R</div>
+      </div>
+      <div class="deck">
+        <div class="dpad" id="dpad" aria-label="D-pad"><i class="u"></i><i class="d"></i><i class="l"></i><i class="r"></i><b></b></div>
+        <div class="stick" id="stick" aria-label="Analog stick"><div class="knob" id="knob"></div></div>
+        <div class="mid"><div class="key" data-btn="start">Start</div></div>
+        <div class="cpad" aria-label="C buttons">
+          <div class="key round cu" data-btn="cup">C<small>up</small></div>
+          <div class="key round cl" data-btn="cleft">C<small>left</small></div>
+          <div class="key round cr" data-btn="cright">C<small>right</small></div>
+          <div class="key round cd" data-btn="cdown">C<small>down</small></div>
+        </div>
+        <div class="ab">
+          <div class="key round b" data-btn="b">B</div>
+          <div class="key round a" data-btn="a">A</div>
+        </div>
+      </div>
+    </div>
+    <p class="dim small keyhint">Keyboard: arrow keys move the stick, Enter confirms in the menu and is Start in a game, Backspace or Escape is B. The other keys follow your key bindings (default: X is A, C is B, Z is Z).</p>
+  </section>
+
+  <section id="tab-games" class="tab" data-tab="games" hidden>
+    <h2>Games</h2>
+    <div id="games" class="gamegrid"></div>
+  </section>
+
+  <section id="tab-files" class="tab" data-tab="files" hidden>
+    <h2>Files</h2>
+    <div class="card">
+      <h3>Add a ROM or a game package</h3>
+      <p class="dim">Only upload ROMs you own. Accepted: .z64, .n64, .v64, .rom, .zip with one ROM inside, and game packages (.tar.gz, .tgz).</p>
+      <div id="drop" class="drop" tabindex="0">
+        <p><strong>Drop a file here</strong><span class="dim"> or</span></p>
+        <button type="button" id="pick" class="btn primary">Choose a file</button>
+        <input type="file" id="file" accept=".z64,.n64,.v64,.rom,.zip,.tgz,.gz" multiple hidden>
+      </div>
+      <div id="up-list"></div>
+    </div>
+    <div class="card">
+      <div class="row between"><h3>ROMs on the device</h3><button type="button" id="roms-refresh" class="btn small">Refresh</button></div>
+      <div id="roms"></div>
+    </div>
+  </section>
+
+  <section id="tab-settings" class="tab" data-tab="settings" hidden>
+    <h2>Settings</h2>
+    <div id="set-wifi" class="card"></div>
+    <div id="set-bt" class="card"></div>
+    <div id="set-player" class="card"></div>
+    <div id="set-oc" class="card"></div>
+    <div id="set-update" class="card"></div>
+    <div id="set-sys" class="card"></div>
+  </section>
+</main>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="modal" class="modal" hidden></div>
+<div id="pinwall" class="modal" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

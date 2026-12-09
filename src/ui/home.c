@@ -150,7 +150,7 @@ static void home_draw(Screen *s) {
         return;
     }
     int avail = UI_H - HINT_H - 10 - TOPBAR_H;
-    int tile = avail - 176;
+    int tile = avail - 200;
     if (tile > 400) tile = 400;
     if (tile < 220) tile = 220;
     int block = tile + 150;
@@ -202,7 +202,7 @@ static void home_draw(Screen *s) {
     }
     /* position dots */
     if (n > 1 && n <= 24) {
-        int dw = n * 22, dx = (UI_W - dw) / 2 + 8, dy = UI_H - HINT_H - 14;
+        int dw = n * 22, dx = (UI_W - dw) / 2 + 8, dy = UI_H - HINT_H - 8;
         for (int i = 0; i < n; i++) gfx_circle(dx + i * 22, dy, i == h->sel ? 5 : 3, i == h->sel ? C_ACCENT : C_LINE);
     }
 }
@@ -304,7 +304,7 @@ static void panel_text(const GP *gp, char *out, size_t n) {
     char roms[600];
     snprintf(roms, sizeof roms, "%s/roms", g_data);
     out[0] = 0;
-    if (gp->gi.detail[0]) { SCAT(out, gp->gi.detail); }
+    if (gp->gi.detail[0]) scat(out, n, gp->gi.detail);
     if (st == ST_NEED_ROM) {
         scat(out, n, "\n\nHow to add it: ");
         if (gp->url[0]) {
@@ -351,7 +351,7 @@ static void gp_rebuild(Screen *s) {
     LItem *it;
     if (st == ST_READY) { it = list_add(l, LK_ACTION, "Play", NULL); if (it) it->id = 0; }
     else if (st == ST_NEED_BUILD && can_build_here(gp)) { it = list_add(l, LK_ACTION, "Build now", NULL); if (it) it->id = 1; }
-    else { it = list_add(l, LK_ACTION, "Play", NULL); if (it) { it->id = 0; it->enabled = 0; SCPY(it->desc, "Not available yet, see above"); } }
+    else { it = list_add(l, LK_ACTION, "Play", "not ready yet"); if (it) { it->id = 0; it->enabled = 0; } }
     char v[160];
     snprintf(v, sizeof v, "%s, %s", gp->gi.res[0] && strcmp(gp->gi.res, "native") ? gp->gi.res : "Native",
              !strcmp(gp->gi.filter, "nearest") ? "Sharp pixels" : "Smooth");
@@ -419,10 +419,11 @@ static void gp_draw(Screen *s) {
     gfx_clip_off();
     ty += h + 12;
     int bw = draw_badge(cx, ty, st, F_SMALL, AL_LEFT);
-    char pl[48] = "";
-    if (gp->gi.players[0]) snprintf(pl, sizeof pl, "%s player%s", gp->gi.players, strcmp(gp->gi.players, "1") ? "s" : "");
-    if (gp->gi.year[0]) { SCAT(pl, pl[0] ? " · " : ""); SCAT(pl, gp->gi.year); }
-    gfx_text(F_SMALL, pl, cx + bw + 14, ty + 4, C_DIM, AL_LEFT, cs - bw - 14);
+    (void)bw;
+    char pl[64] = "";
+    if (gp->gi.players[0]) snprintf(pl, sizeof pl, "%.8s player%s", gp->gi.players, strcmp(gp->gi.players, "1") ? "s" : "");
+    if (gp->gi.year[0]) { if (pl[0]) SCAT(pl, "  \xC2\xB7  "); SCAT(pl, gp->gi.year); }
+    gfx_text(F_SMALL, pl, cx, ty + 44, C_DIM, AL_LEFT, cs);
     if (gp->panel_h) {
         int px = 420, py = TOPBAR_H + 24, pw = 800;
         gfx_rrect(px, py, pw, gp->panel_h, 18, C_PANEL);
@@ -543,6 +544,7 @@ Screen *res_screen_new(const char *id, const char *name) {
         tsv_free(&t);
     }
     res_fill(s);
+    list_select_on(&s->list);
     return s;
 }
 

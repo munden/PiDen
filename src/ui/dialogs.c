@@ -333,7 +333,7 @@ void dlg_draw(void) {
     float f = (float)(g_now - D.t_open) / 140.0f;
     if (f >= 1) f = 1; else ui_anim();
     gfx_set_alpha((int)(255 * f));
-    gfx_fill(0, 0, UI_W, UI_H, RGBA(4, 6, 10, D.kind == DK_KB ? 238 : 190));
+    gfx_fill(0, 0, UI_W, UI_H, RGBA(4, 6, 10, D.kind == DK_KB ? 250 : 190));
     int x, y;
     switch (D.kind) {
     case DK_CHOICE: {
@@ -378,10 +378,10 @@ void dlg_draw(void) {
         int ph = 60 + 70 + rows * 30 + 40;
         panel(&x, &y, pw, ph);
         gfx_spinner(x + 70, y + 74, 24, C_ACCENT);
-        gfx_text(F_MEDB, D.title, x + 130, y + 40, C_TEXT, AL_LEFT, pw - 260);
+        gfx_text(F_MEDB, D.title, x + 130, y + 74 - gfx_text_h(F_MEDB) / 2, C_TEXT, AL_LEFT, pw - 260);
         char el[32];
         snprintf(el, sizeof el, "%ds", (int)((g_now - D.t0) / 1000));
-        gfx_text(F_BODY, el, x + pw - 45, y + 44, C_FAINT, AL_RIGHT, 0);
+        gfx_text(F_BODY, el, x + pw - 45, y + 74 - gfx_text_h(F_BODY) / 2, C_FAINT, AL_RIGHT, 0);
         int cy = y + 120;
         if (nl == 0) gfx_text(F_SMALL, "Please wait...", x + 45, cy, C_DIM, AL_LEFT, pw - 90);
         for (int i = 0; i < nl; i++) {

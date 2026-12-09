@@ -39,6 +39,10 @@ void list_free(List *l) {
 
 static int selectable(const LItem *it) { return it->kind != LK_HEADER && it->kind != LK_INFO; }
 
+void list_select_on(List *l) {
+    for (int i = 0; i < l->n; i++) if (l->it[i].on && l->it[i].kind == LK_RADIO) { l->sel = i; return; }
+}
+
 int list_first_selectable(const List *l) {
     for (int i = 0; i < l->n; i++) if (selectable(&l->it[i])) return i;
     return 0;
@@ -75,7 +79,7 @@ int list_press(List *l, int btn) {
 static int item_h(const List *l, const LItem *it, int w) {
     if (it->kind == LK_HEADER) return 50;
     if (it->kind == LK_INFO) return gfx_wrap_h(F_BODY, it->label, w - 40) + 20;
-    return it->desc[0] ? l->rowh + 30 : l->rowh;
+    return it->desc[0] ? l->rowh + 34 : l->rowh;
 }
 
 static void draw_bars(int x, int cy, int sig, Col on, Col off) {
@@ -106,10 +110,11 @@ void list_draw(List *l, int x, int y, int w, int h) {
     if (selTop + selH + 6 > target + h) target = (float)(selTop + selH + 6 - h);
     if (target > total - h) target = (float)(total - h);
     if (target < 0) target = 0;
+    if (!l->placed) { l->scroll = target; l->placed = 1; }
     l->scroll = ease_to(l->scroll, target, 16.0f);
     int off = (int)lroundf(l->scroll);
 
-    gfx_clip(x - 10, y, w + 20, h);
+    gfx_clip(x - 10, y - 6, w + 20, h + 12);
     int cy = 0;
     for (int i = 0; i < l->n; i++) {
         LItem *it = &l->it[i];
@@ -131,7 +136,7 @@ void list_draw(List *l, int x, int y, int w, int h) {
         if (sel) gfx_rrect(x - 3, ry - 3, w + 6, ih + 6, 18, C_ACCENT);
         gfx_rrect(x, ry, w, ih, 15, rowbg);
         Col fg = !it->enabled ? C_FAINT : C_TEXT;
-        int mid = ry + l->rowh / 2;
+        int mid = ry + ih / 2;
         int rx = x + w - 26;
         int rightw = 0;
         if (it->kind == LK_TOGGLE) {
@@ -150,7 +155,7 @@ void list_draw(List *l, int x, int y, int w, int h) {
             if (it->value[0]) rx -= gfx_text(F_BODY, it->value, rx, mid - gfx_text_h(F_BODY) / 2, it->flags & 2 ? C_ACCENT : C_DIM, AL_RIGHT, w / 3) + 12;
             rightw = w - (rx - x);
         } else if (it->kind == LK_ACTION) {
-            gfx_text(F_MEDB, "\xE2\x80\xBA", rx - 4, mid - gfx_text_h(F_MEDB) / 2 - 2, sel ? C_ACCENT : C_FAINT, AL_RIGHT, 0);
+            gfx_text(F_LARGE, "\xE2\x80\xBA", rx - 2, mid - gfx_text_h(F_LARGE) / 2 - 3, sel ? C_ACCENT : C_FAINT, AL_RIGHT, 0);
             rightw = 40;
             if (it->value[0]) {
                 int vw = gfx_text(F_BODY, it->value, rx - 30, mid - gfx_text_h(F_BODY) / 2, sel ? C_TEXT : C_DIM, AL_RIGHT, w * 45 / 100);
@@ -162,9 +167,10 @@ void list_draw(List *l, int x, int y, int w, int h) {
         }
         int lw = w - 52 - rightw;
         if (lw < 100) lw = 100;
-        int ly = it->desc[0] ? ry + 12 : mid - gfx_text_h(F_MED) / 2;
+        int th1 = gfx_text_h(F_MED), th2 = gfx_text_h(F_SMALL);
+        int ly = it->desc[0] ? mid - (th1 + th2 + 2) / 2 : mid - th1 / 2;
         gfx_text(F_MED, it->label, x + 26, ly, fg, AL_LEFT, lw);
-        if (it->desc[0]) gfx_text(F_SMALL, it->desc, x + 26, ry + l->rowh - 8, C_DIM, AL_LEFT, w - 52);
+        if (it->desc[0]) gfx_text(F_SMALL, it->desc, x + 26, ly + th1 + 2, C_DIM, AL_LEFT, w - 52);
     }
     gfx_clip_off();
     if (total > h) {
@@ -322,8 +328,6 @@ void toast_update_draw(int draw) {
 /* ------------------------------------------------------- background etc. */
 void draw_background(void) {
     gfx_gradient(0, 0, UI_W, UI_H, C_BG0, C_BG1);
-    gfx_circle(1120, -140, 480, RGBA(58, 186, 255, 10));
-    gfx_circle(80, UI_H + 200, 420, RGBA(58, 186, 255, 7));
 }
 
 static void icon_pad(int x, int cy, Col c) {

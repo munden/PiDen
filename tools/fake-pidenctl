@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""fake-pidenctl: canned implementation of the whole pidenctl command list of docs/ARCHITECTURE.md.
+
+Used by tools/uitest.sh (PIDENCTL=tools/fake-pidenctl) to develop and test the UI without the real pidenctl.
+State (settings, wifi, bluetooth, ...) is kept in $PIDEN_CONFIG/fake-state.json so `set`/`mod`/`config set` round-trip.
+Test hooks: the file $PIDEN_CONFIG/fake-run-fail makes `run` fail at once; $PIDEN_CONFIG/fake-update-fail makes
+`update apply` fail; FAKE_RUN_SECONDS (default 60) is how long a fake game "runs"; FAKE_SPEED=0 removes the delays.
+"""
+import json
+import os
+import sys
+import tempfile
+import time
+
+CONFIG = os.environ.get("PIDEN_CONFIG") or os.path.join(tempfile.gettempdir(), "piden-fake")
+DATA = os.environ.get("PIDEN_DATA") or os.path.join(tempfile.gettempdir(), "piden-fake-data")
+STATE_FILE = os.path.join(CONFIG, "fake-state.json")
+SLOW = os.environ.get("FAKE_SPEED", "1") != "0"
+
+
+def pause(s):
+    if SLOW:
+        time.sleep(s)
+
+
+def die(msg, code=1):
+    sys.stderr.write(msg + "\n")
+    sys.exit(code)
+
+
+GAMES = {
+    "sm64": dict(name="Super Mario 64", status="ready", detail="Ready to play", res="854x480", filter="smooth",
+                 rom=True, rom_label="Super Mario 64 (USA)", players="1", year="1996", binary="sm64.us.arm64",
+                 build="pc,pi", upstream="https://github.com/sm64pc/sm64ex",
+                 description="Run, jump and explore. A native port of the 1996 classic with free camera and widescreen."),
+    "goldeneye": dict(name="GoldenEye 007", status="need-rom", detail="Copy your ROM: GoldenEye 007 (USA)",
+                      res="", filter="smooth", rom=False, rom_label="GoldenEye 007 (USA)", players="4", year="1997",
+                      binary="ge.arm64", build="pc,pi", upstream="https://example.org/goldeneye-port",
+                      description="First person spy shooter with split screen for up to four players."),
+    "pilotwings": dict(name="Pilotwings 64", status="need-build", detail="ROM found. The game still has to be built",
+                       res="", filter="smooth", rom=True, rom_label="Pilotwings 64 (USA)", players="1", year="1996",
+                       binary="pw.arm64", build="pi", upstream="https://example.org/pilotwings-port",
+                       description="Fly a hang glider, a rocket belt and a gyrocopter over bright islands."),
+    "conker": dict(name="Conker's Bad Fur Day with a rather long title to test layout", status="need-rom",
+                   detail="Copy your ROM: Conker's Bad Fur Day (USA)", res="", filter="smooth", rom=False,
+                   rom_label="Conker's Bad Fur Day (USA)", players="1", year="2001", binary="conker.arm64",
+                   build="pc", upstream="", description="A squirrel, a hangover and a very long way home."),
+}
+MODS = {
+    "sm64": [("camera", "Free camera", "Look around with the right stick.", True, "on"),
+             ("fps60", "60 fps", "Smoother motion, a little more load.", True, "off"),
+             ("hdtex", "High resolution textures", "Needs the texture pack from the build.", False, "off"),
+             ("online", "Online lobby", "Play against other PiDen owners through pi.munden.org.", False, "off")],
+}
+RESOLUTIONS = [("native", "Native (screen size)", "native"), ("1280x720", "1280 x 720", "16:9"),
+               ("960x540", "960 x 540", "16:9"), ("854x480", "854 x 480", "16:9"), ("640x360", "640 x 360", "16:9"),
+               ("426x240", "426 x 240", "16:9"), ("960x720", "960 x 720", "4:3"), ("640x480", "640 x 480", "4:3"),
+               ("480x360", "480 x 360", "4:3"), ("320x240", "320 x 240", "4:3")]
+WIFI = [("HomeNet-5G", 82, "wpa", 1), ("FRITZ!Box 7490", 64, "wpa", 1), ("Cafe Free", 55, "open", 0),
+        ("NETGEAR42", 38, "wpa", 0), ("A very long network name that keeps going on and on", 30, "wpa", 0),
+        ("TP-LINK_9F2A", 18, "wpa", 0)]
+DEFAULT_BIND = [("a", "pad:a"), ("b", "pad:x, pad:b"), ("z", "pad:lefttrigger, pad:leftshoulder"), ("l", "pad:back"),
+                ("r", "pad:righttrigger, pad:rightshoulder"), ("start", "pad:start"), ("dup", "pad:dpup"),
+                ("ddown", "pad:dpdown"), ("dleft", "pad:dpleft"), ("dright", "pad:dpright"), ("cup", "pad:-righty"),
+                ("cdown", "pad:+righty"), ("cleft", "pad:-rightx"), ("cright", "pad:+rightx, pad:y"),
+                ("stick_x", "pad:leftx"), ("stick_y", "pad:lefty"), ("deadzone", "12"), ("key.a", "key:X"),
+                ("key.b", "key:C"), ("key.z", "key:Z"), ("key.start", "key:Return")]
+OC = [("stock", "Stock (1000 MHz)", "The speed the Pi was designed for. Coolest and safest."),
+      ("mild", "Mild (1200 MHz)", "A small boost that most boards manage with a heatsink."),
+      ("fast", "Fast (1300 MHz, more voltage)", "More speed for demanding games. Needs a heatsink and a good power supply."),
+      ("max", "Maximum (1400 MHz, more voltage)", "The limit. Can crash on some boards. Use a fan.")]
+CONFIG_DEFAULTS = {"player_name": "pi-den", "update_branch": "main", "web_enabled": "1", "web_port": "80", "web_pin": "",
+                   "home_hold_ms": "1500", "home_combo": "guide,start+back", "ui_scale": "", "remote_preview": "1"}
+
+
+def load():
+    st = {"games": {}, "mods": {}, "config": {}, "bind": {"default": {}}, "wifi_on": True, "wifi_ssid": "HomeNet-5G",
+          "bt_power": True, "bt_scans": 0, "oc": "stock",
+          "bt": {"AA:BB:CC:11:22:33": ["Xbox Wireless Controller", 1, 1, "gamepad"],
+                 "DC:2C:26:00:11:22": ["WH-1000XM4", 1, 0, "audio"]},
+          "padmaps": []}
+    try:
+        with open(STATE_FILE) as f:
+            st.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    return st
+
+
+def save(st):
+    os.makedirs(CONFIG, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=CONFIG, prefix=".fake-state")
+    with os.fdopen(fd, "w") as f:
+        json.dump(st, f)
+    os.replace(tmp, STATE_FILE)
+
+
+def game(st, gid):
+    if gid not in GAMES:
+        die("unknown game: %s" % gid)
+    g = dict(GAMES[gid])
+    g.update(st["games"].get(gid, {}))
+    g["id"] = gid
+    return g
+
+
+def out(*cols):
+    print("\t".join(str(c) for c in cols))
+
+
+def cmd_games(st, a):
+    if os.environ.get("FAKE_NO_GAMES"):
+        return
+    for gid in GAMES:
+        g = game(st, gid)
+        out(gid, g["name"], g["status"], g["detail"])
+
+
+def cmd_game(st, a):
+    g = game(st, a[0])
+    rom = os.path.join(DATA, "roms", a[0] + ".z64") if g["rom"] else ""
+    for k, v in [("name", g["name"]), ("status", g["status"]), ("detail", g["detail"]), ("res", g["res"]),
+                 ("filter", g["filter"]), ("rom", rom), ("rom_label", g["rom_label"]), ("rom_sha1", "0" * 40),
+                 ("players", g["players"]), ("description", g["description"]), ("binary", g["binary"]),
+                 ("build", g["build"]), ("upstream", g["upstream"]), ("year", g["year"])]:
+        out(k, v)
+
+
+def cmd_res_list(st, a):
+    g = game(st, a[0])
+    cur = g["res"] or "native"
+    for val, label, grp in RESOLUTIONS:
+        out(val, label, grp, 1 if val == cur else 0)
+
+
+def cmd_set(st, a):
+    g = game(st, a[0])
+    if a[1] == "res":
+        if a[2] not in [r[0] for r in RESOLUTIONS]:
+            die("bad size: %s" % a[2])
+        st["games"].setdefault(a[0], {})["res"] = "" if a[2] == "native" else a[2]
+    elif a[1] == "filter":
+        if a[2] not in ("smooth", "nearest"):
+            die("filter must be smooth or nearest")
+        st["games"].setdefault(a[0], {})["filter"] = a[2]
+    else:
+        die("unknown setting: %s" % a[1])
+    save(st)
+
+
+def mods_of(st, gid):
+    game(st, gid)
+    state = st["mods"].get(gid, {})
+    return [(m[0], state.get(m[0], m[4]), 1 if m[3] else 0, m[1], m[2]) for m in MODS.get(gid, [])]
+
+
+def cmd_mods(st, a):
+    for row in mods_of(st, a[0]):
+        out(*row)
+
+
+def cmd_mod(st, a):
+    ids = [m[0] for m in mods_of(st, a[0])]
+    if a[1] not in ids:
+        die("unknown mod: %s" % a[1])
+    st["mods"].setdefault(a[0], {})[a[1]] = a[2]
+    save(st)
+
+
+def cmd_run(st, a):
+    g = game(st, a[0])
+    d = os.path.join(DATA, "games", a[0])
+    os.makedirs(d, exist_ok=True)
+    log = os.path.join(d, "run.log")
+    if os.path.exists(os.path.join(CONFIG, "fake-run-fail")):
+        with open(log, "w") as f:
+            f.write("starting %s\nloading assets\nError: cannot open %s: No such file or directory\nAborted\n" % (g["name"], g["binary"]))
+        die("cannot start %s: file missing" % g["name"], 1)
+    with open(log, "w") as f:
+        f.write("fake game %s running\n" % a[0])
+    if os.path.exists(os.path.join(CONFIG, "fake-run-ignore-term")):
+        import signal
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # inherited by `sleep`: only SIGKILL stops it
+    sys.stdout.flush()
+    os.execvp("sleep", ["sleep", os.environ.get("FAKE_RUN_SECONDS", "60")])
+
+
+def cmd_build(st, a):
+    g = game(st, a[0])
+    if "pi" not in g["build"]:
+        die("this game cannot be built on the device")
+    for line in ["Preparing the build directory", "Checking the ROM", "Extracting assets", "Compiling (1/6)",
+                 "Compiling (3/6)", "Compiling (6/6)", "Linking", "Installing"]:
+        print(line)
+        sys.stdout.flush()
+        pause(0.35)
+    st["games"].setdefault(a[0], {}).update(status="ready", detail="Ready to play")
+    save(st)
+    print("Build finished")
+
+
+def cmd_roms(st, a):
+    if a and a[0] == "rescan":
+        return
+    for gid in GAMES:
+        g = game(st, gid)
+        if g["rom"]:
+            out(gid + ".z64", "0" * 40, gid, g["rom_label"])
+
+
+def cmd_install(st, a):
+    print("Installed %s" % os.path.basename(a[0]))
+
+
+def cmd_wifi(st, a):
+    sub = a[0]
+    if sub == "status":
+        if not st["wifi_on"]:
+            out("off", "", "", 0)
+        elif st["wifi_ssid"]:
+            out("connected", st["wifi_ssid"], "192.168.1.23", 72)
+        else:
+            out("disconnected", "", "", 0)
+    elif sub == "scan":
+        if not st["wifi_on"]:
+            die("Wi-Fi is switched off")
+        pause(1.5)
+        for ssid, sig, sec, known in WIFI:
+            known = 1 if (known or ssid in st.get("known", [])) and ssid not in st.get("forgotten", []) else 0
+            out(ssid, sig, sec, known, 1 if ssid == st["wifi_ssid"] else 0)
+    elif sub == "connect":
+        ssid = a[1]
+        psk = ""
+        if "--psk-stdin" in a:
+            psk = sys.stdin.readline().rstrip("\n")
+        elif len(a) > 2:
+            psk = a[2]
+        pause(1.5)
+        sec = {w[0]: w[2] for w in WIFI}.get(ssid)
+        known = ssid in [w[0] for w in WIFI if w[3]] or ssid in st.get("known", [])
+        if sec is None:
+            die("No network with SSID '%s' found" % ssid)
+        if sec != "open" and not known and not psk:
+            die("Secrets were required, but not provided")
+        if psk == "wrongpass":
+            die("Connection activation failed: (7) Secrets were required, but not provided.")
+        st["wifi_ssid"] = ssid
+        st.setdefault("known", []).append(ssid)
+        st["forgotten"] = [f for f in st.get("forgotten", []) if f != ssid]
+        save(st)
+    elif sub == "forget":
+        st.setdefault("forgotten", []).append(a[1])
+        if st["wifi_ssid"] == a[1]:
+            st["wifi_ssid"] = ""
+        save(st)
+    elif sub == "radio":
+        st["wifi_on"] = a[1] == "on"
+        if not st["wifi_on"]:
+            st["wifi_ssid"] = ""
+        save(st)
+        pause(0.5)
+    else:
+        die("unknown wifi command")
+
+
+def cmd_net(st, a):
+    if st["wifi_on"] and st["wifi_ssid"]:
+        out("wlan0", "192.168.1.23")
+
+
+def cmd_bt(st, a):
+    sub = a[0]
+    if sub == "status":
+        out(1 if st["bt_power"] else 0, 0)
+    elif sub == "devices":
+        for mac, (name, paired, conn, kind) in st["bt"].items():
+            out(mac, name, paired, conn, kind)
+    elif sub == "scan":
+        pause(min(float(a[1]) if len(a) > 1 else 5, 12) / 6)
+        st["bt_scans"] += 1
+        save(st)
+        if st["bt_scans"] < 2:
+            return
+        for mac, name, kind in [("E4:17:D8:12:34:56", "DualSense Wireless Controller", "gamepad"),
+                                ("7C:BB:8A:00:00:01", "Pro Controller", "gamepad"),
+                                ("5C:F3:70:AA:BB:CC", "Unknown device", "other")]:
+            if mac not in st["bt"] or not st["bt"][mac][1]:
+                out(mac, name, 0, 0, kind)
+    elif sub == "pair":
+        mac = a[1]
+        for line in ["Pairing...", "Trusting the device...", "Connecting..."]:
+            print(line)
+            sys.stdout.flush()
+            pause(0.5)
+        if mac == "5C:F3:70:AA:BB:CC":
+            die("Failed to pair: org.bluez.Error.AuthenticationFailed")
+        names = {"E4:17:D8:12:34:56": "DualSense Wireless Controller", "7C:BB:8A:00:00:01": "Pro Controller"}
+        st["bt"][mac] = [names.get(mac, mac), 1, 1, "gamepad"]
+        save(st)
+    elif sub == "connect":
+        if a[1] not in st["bt"]:
+            die("Device not available")
+        st["bt"][a[1]][2] = 1
+        save(st)
+        pause(0.5)
+    elif sub == "remove":
+        st["bt"].pop(a[1], None)
+        save(st)
+    elif sub == "power":
+        st["bt_power"] = a[1] == "on"
+        save(st)
+    else:
+        die("unknown bt command")
+
+
+def cmd_update(st, a):
+    if a[0] == "check":
+        pause(1.0)
+        out("1.4.2", "1.5.0", 1)
+    elif a[0] == "apply":
+        for line in ["Fetching origin main", "Fast-forwarding 14 commits", "Running make", "  CC src/ui/main.c",
+                     "  CC src/ui/home.c", "  LD bin/piden-ui", "Running install.sh --post-update", "Restarting the UI"]:
+            print(line)
+            sys.stdout.flush()
+            pause(0.4)
+        if os.path.exists(os.path.join(CONFIG, "fake-update-fail")):
+            print("failed: make exited with status 2")
+            sys.exit(1)
+        print("ok")
+    else:
+        die("unknown update command")
+
+
+def cmd_oc(st, a):
+    if a[0] == "list":
+        for pid, label, detail in OC:
+            out(pid, label, detail, 1 if pid == st["oc"] else 0)
+    elif a[0] == "set":
+        if a[1] not in [o[0] for o in OC]:
+            die("unknown preset: %s" % a[1])
+        pause(0.6)
+        st["oc"] = a[1]
+        save(st)
+
+
+def cmd_sys(st, a):
+    if a[0] == "temp":
+        print("51.6")
+    elif a[0] == "version":
+        print("PiDen 1.4.2 (fake)")
+    elif a[0] == "info":
+        out("model", "Raspberry Pi Zero 2 W (fake)")
+    elif a[0] in ("reboot", "poweroff", "restart-ui"):
+        pause(0.8)
+    else:
+        die("unknown sys command")
+
+
+def cmd_config(st, a):
+    if a[0] == "get":
+        if a[1] not in CONFIG_DEFAULTS:
+            die("unknown key: %s" % a[1])
+        print(st["config"].get(a[1], CONFIG_DEFAULTS[a[1]]))
+    elif a[0] == "set":
+        if a[1] not in CONFIG_DEFAULTS:
+            die("unknown key: %s" % a[1])
+        v = a[2] if len(a) > 2 else ""
+        if a[1] == "player_name":
+            v = v[:15]
+        if a[1] == "home_combo" and not v:
+            die("home_combo needs at least one of guide, start+back, l+r+start")
+        st["config"][a[1]] = v
+        save(st)
+
+
+def cmd_bind(st, a):
+    if a[0] == "list":
+        scope = a[1] if len(a) > 1 else "default"
+        eff = dict(DEFAULT_BIND)
+        eff.update(st["bind"].get("default", {}))
+        eff.update(st["bind"].get(scope, {}))
+        order = [k for k, _ in DEFAULT_BIND]
+        for k in order:
+            out(k, eff[k])
+    elif a[0] == "set":
+        scope, action = a[1], a[2]
+        if action not in dict(DEFAULT_BIND):
+            die("unknown action: %s" % action)
+        st["bind"].setdefault(scope, {})[action] = a[3] if len(a) > 3 else ""
+        save(st)
+    elif a[0] == "reset":
+        st["bind"][a[1]] = {}
+        save(st)
+
+
+def cmd_padmap(st, a):
+    if a[0] == "add":
+        guid = a[1].split(",")[0]
+        st["padmaps"] = [m for m in st["padmaps"] if not m.startswith(guid)] + [a[1]]
+        save(st)
+        os.makedirs(CONFIG, exist_ok=True)
+        with open(os.path.join(CONFIG, "gamecontrollerdb.txt"), "w") as f:
+            f.write("\n".join(st["padmaps"]) + "\n")
+    elif a[0] == "list":
+        for m in st["padmaps"]:
+            out(m.split(",")[0], m.split(",")[1] if "," in m else "")
+    elif a[0] == "remove":
+        st["padmaps"] = [m for m in st["padmaps"] if not m.startswith(a[1])]
+        save(st)
+
+
+def cmd_web(st, a):
+    if a and a[0] == "url":
+        if st["config"].get("web_enabled", "1") == "0":
+            print("http://192.168.1.23")
+        else:
+            print("http://192.168.1.23")
+
+
+COMMANDS = {"games": cmd_games, "game": cmd_game, "res-list": cmd_res_list, "set": cmd_set, "mods": cmd_mods,
+            "mod": cmd_mod, "run": cmd_run, "build": cmd_build, "roms": cmd_roms, "install": cmd_install,
+            "wifi": cmd_wifi, "net": cmd_net, "bt": cmd_bt, "update": cmd_update, "oc": cmd_oc, "sys": cmd_sys,
+            "config": cmd_config, "bind": cmd_bind, "padmap": cmd_padmap, "web": cmd_web}
+
+
+def main():
+    args = [x for x in sys.argv[1:] if x != "--json"]
+    if not args or args[0] not in COMMANDS:
+        die("usage: fake-pidenctl COMMAND ... (unknown command: %s)" % (args[0] if args else ""), 2)
+    st = load()
+    try:
+        COMMANDS[args[0]](st, args[1:])
+    except IndexError:
+        die("missing argument for %s" % args[0], 2)
+    sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

@@ -15,10 +15,14 @@ test_bridge: test_bridge.c piden_bridge.c piden_bridge.h
 piden_scale_gles2.o: piden_scale_gles2.c piden_scale_gles2.h piden_bridge.h
 	$(CC) $(CFLAGS) $(WARN) $(SDL_CFLAGS) -c piden_scale_gles2.c -o $@
 
-test: test_bridge piden_scale_gles2.o
-	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./test_bridge
+# The defaults pidenctl uses (DEFAULTS in piden/bindings.py), as ini lines, so the bridge's copy cannot drift.
+defaults.generated.ini: ../piden/bindings.py
+	cd .. && python3 -s -c 'from piden import bindings; print("\n".join("%s = %s" % kv for kv in bindings.DEFAULTS))' > bridge/$@ || rm -f bridge/$@
+
+test: test_bridge piden_scale_gles2.o defaults.generated.ini
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./test_bridge $(wildcard defaults.generated.ini)
 
 clean:
-	rm -f test_bridge piden_scale_gles2.o
+	rm -f test_bridge piden_scale_gles2.o defaults.generated.ini
 
 .PHONY: all test clean

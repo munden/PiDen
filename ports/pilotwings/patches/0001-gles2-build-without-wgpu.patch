@@ -1,0 +1,143 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index b9155c1..593cf17 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,18 @@
+ [workspace]
+ resolver = "3"
+-members = ["crates/*"]
++# PiDen: only the crates the GLES 2.0 port needs (no winit / wgpu / egui / cpal / btleplug / rfd).
++members = [
++    "crates/pw64-audio",
++    "crates/pw64-audio-data",
++    "crates/pw64-cbuild",
++    "crates/pw64-formats",
++    "crates/pw64-game",
++    "crates/pw64-gfx",
++    "crates/pw64-kernel",
++    "crates/pw64-platform",
++    "crates/pw64-rom",
++    "crates/pw64-pi",
++]
+ 
+ [workspace.package]
+ version = "1.5.1"
+@@ -102,9 +114,3 @@ embed-resource = "3"
+ lto = "thin"
+ codegen-units = 1
+ debug = "limited"
+-
+-# winit 0.30.13 + one Android commit: gamepad sticks, analog triggers and the
+-# hat arrive as `WindowEvent::AxisMotion` instead of being turned into touches
+-# (docs/notes/android.md "Pad axes"). Other platforms are unchanged.
+-[patch.crates-io]
+-winit = { git = "https://github.com/NoahVl/winit", rev = "50e3008b5e0de009ec23b7be733fc3b4bcaf58cb" }
+diff --git a/crates/pw64-audio/Cargo.toml b/crates/pw64-audio/Cargo.toml
+index d1c5b38..ec4a2d2 100644
+--- a/crates/pw64-audio/Cargo.toml
++++ b/crates/pw64-audio/Cargo.toml
+@@ -5,6 +5,10 @@ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
+ 
++[features]
++default = ["cpal"]
++cpal = ["dep:cpal"]
++
+ [dependencies]
+ pw64-audio-data.workspace = true
+-cpal.workspace = true
++cpal = { workspace = true, optional = true }
+diff --git a/crates/pw64-audio/src/lib.rs b/crates/pw64-audio/src/lib.rs
+index 69c6109..90ebe91 100644
+--- a/crates/pw64-audio/src/lib.rs
++++ b/crates/pw64-audio/src/lib.rs
+@@ -9,10 +9,12 @@
+ 
+ pub mod abi;
+ pub mod lut;
++#[cfg(feature = "cpal")]
+ pub mod output;
+ pub mod wav;
+ 
+ pub use abi::{AudioHle, Rdram};
++#[cfg(feature = "cpal")]
+ pub use output::Output;
+ pub use wav::WavWriter;
+ 
+diff --git a/crates/pw64-cbuild/src/lib.rs b/crates/pw64-cbuild/src/lib.rs
+index b9a7766..b0b0368 100644
+--- a/crates/pw64-cbuild/src/lib.rs
++++ b/crates/pw64-cbuild/src/lib.rs
+@@ -266,7 +266,13 @@ const ZIG_TGT_LINUX: &[&str] = &["--target=x86_64-unknown-linux-gnu", "-fPIE"];
+ /// (`-funsigned-char`: AAPCS64's default anyway; `-ffp-contract=off`: arm64
+ /// has FMA, which would change float results). `-fPIE` code is ADRP-relative
+ /// (±4 GB from the PC), valid at any load address.
+-const ZIG_TGT_LINUX_ARM64: &[&str] = &["--target=aarch64-unknown-linux-gnu", "-fPIE"];
++const ZIG_TGT_LINUX_ARM64: &[&str] = &[
++    "--target=aarch64-unknown-linux-gnu",
++    "-fPIE",
++    // PiDen: Raspberry Pi Zero 2 W (Cortex-A53, no LSE atomics).
++    "-mcpu=cortex_a53",
++    "-mno-outline-atomics",
++];
+ 
+ /// Android arm64, API 26 (= the APK's minSdk; AAudio needs it). The triple's
+ /// API level only matters for emulated TLS (< 29), which the C doesn't use.
+diff --git a/crates/pw64-gfx/Cargo.toml b/crates/pw64-gfx/Cargo.toml
+index 9c77470..2271eb2 100644
+--- a/crates/pw64-gfx/Cargo.toml
++++ b/crates/pw64-gfx/Cargo.toml
+@@ -5,9 +5,15 @@ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
+ 
++[features]
++# The wgpu renderer (Vulkan / GLES 3 / Metal / DX12). Off for the PiDen GLES 2.0 port,
++# which only uses the interpreter and its renderer-agnostic `Frame`.
++default = ["wgpu"]
++wgpu = ["dep:wgpu"]
++
+ [dependencies]
+ pw64-formats.workspace = true
+-wgpu.workspace = true
++wgpu = { workspace = true, optional = true }
+ bytemuck.workspace = true
+ log.workspace = true
+ 
+diff --git a/crates/pw64-gfx/src/lib.rs b/crates/pw64-gfx/src/lib.rs
+index 0263ed1..eb4c23c 100644
+--- a/crates/pw64-gfx/src/lib.rs
++++ b/crates/pw64-gfx/src/lib.rs
+@@ -18,6 +18,7 @@ pub mod matrix;
+ pub mod memory;
+ pub mod pixels;
+ pub mod rdp;
++#[cfg(feature = "wgpu")]
+ pub mod renderer;
+ pub mod shader;
+ pub mod texture;
+@@ -25,6 +26,7 @@ pub mod texture;
+ pub use frame::{Anchor, Frame, N64_HEIGHT, N64_WIDTH, Wide};
+ pub use interp::Interpreter;
+ pub use memory::{Memory, VecMemory};
++#[cfg(feature = "wgpu")]
+ pub use renderer::{FbOp, RenderOptions, Renderer, TexFilter, Widescreen};
+ 
+ /// Device descriptor for a [`Renderer`] device. Optional features, each
+@@ -34,6 +36,7 @@ pub use renderer::{FbOp, RenderOptions, Renderer, TexFilter, Widescreen};
+ /// - `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`: lifts the WebGPU 1/4-sample
+ ///   guarantee so `PW64_MSAA=8` can use the adapter's real sample counts
+ ///   (`pw64` `opts::resolve_msaa` checks them via `get_texture_format_features`).
++#[cfg(feature = "wgpu")]
+ pub fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
+     wgpu::DeviceDescriptor {
+         required_features: adapter.features()
+@@ -45,6 +48,7 @@ pub fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'sta
+ 
+ /// Minimal executor for wgpu's futures (they resolve immediately or after a
+ /// device poll on native backends).
++#[cfg(feature = "wgpu")]
+ pub fn block_on<F: std::future::Future>(f: F) -> F::Output {
+     let mut f = std::pin::pin!(f);
+     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());

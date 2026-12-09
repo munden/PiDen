@@ -1,0 +1,131 @@
+// ultramodern::renderer::RendererContext of the PiDen build: runs the graphics tasks' display lists through
+// our interpreter (f3d_interp.cpp) and shows, at every vertical interrupt, the framebuffer the VI points at.
+// Everything here runs on the runtime's graphics thread, which is also the thread that owns the GL context.
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include <SDL.h>
+
+#include "ultramodern/ultramodern.hpp"
+#include "ultramodern/renderer_context.hpp"
+#include "f3d.h"
+#include "gfx.h"
+#include "piden_host.h"
+
+namespace {
+    using Clock = std::chrono::steady_clock;
+
+    class GlesRenderer : public ultramodern::renderer::RendererContext {
+    public:
+        GlesRenderer(uint8_t* rdram, SDL_Window* win) {
+            setup_result = ultramodern::renderer::SetupResult::GraphicsDeviceNotFound;
+            chosen_api = ultramodern::renderer::GraphicsApi::Auto;
+            if (!win) return;
+            int dw = 0, dh = 0;
+            SDL_GL_GetDrawableSize(win, &dw, &dh);
+            int fw = piden::opts.frame_w, fh = piden::opts.frame_h;
+            if (fw <= 0 || fh <= 0) {   // native: as tall as the window, 4:3
+                fh = dh > 0 ? dh : 480;
+                fw = fh * 4 / 3;
+                if (fw > dw && dw > 0) { fw = dw; fh = dw * 3 / 4; }
+            }
+            // the game's picture is 4:3: fit it in what was asked for
+            if (fw * 3 > fh * 4) fw = fh * 4 / 3;
+            else if (fh * 4 > fw * 3) fh = fw * 3 / 4;
+            fw &= ~1; fh &= ~1;
+            if (!gfx::init(win, fw, fh, dw, dh, piden::opts.nearest)) return;
+            f3d::Config c;
+            c.frame_w = fw; c.frame_h = fh;
+            f3d::init(rdram, c);
+            std::printf("[gfx] game picture %dx%d in a %dx%d window (%s)\n", fw, fh, dw, dh, piden::opts.nearest ? "nearest" : "linear");
+            ok_ = true;
+            setup_result = ultramodern::renderer::SetupResult::Success;
+            last_report_ = Clock::now();
+        }
+
+        bool valid() override { return ok_; }
+        bool update_config(const ultramodern::renderer::GraphicsConfig&, const ultramodern::renderer::GraphicsConfig&) override { return true; }
+        void enable_instant_present() override {}
+
+        void send_dl(const OSTask* task) override {
+            if (!ok_) return;
+            f3d::run_task((uint32_t)task->t.data_ptr);
+            ++dls_;
+        }
+        void send_dummy_workload(uint32_t) override {}
+
+        void update_screen() override {
+            if (!ok_) return;
+            const auto* vi = ultramodern::renderer::get_vi_regs();
+            uint32_t type = vi->VI_STATUS_REG & 3;
+            uint32_t origin = vi->VI_ORIGIN_REG & 0xFFFFFF;
+            if (type == 0 || origin == 0) { gfx::present_black(); gfx::swap(); return; }
+            int w = 0, h = 0;
+            int rt = f3d::target_for_origin(origin, &w, &h);
+            if (rt >= 0) { last_rt_ = rt; }
+            if (last_rt_ >= 0) gfx::present(last_rt_, 0, 0, 1, 1);
+            else gfx::present_black();
+            if (piden::preview_wanted() || (piden::opts.screenshot_every && (frames_ % piden::opts.screenshot_every) == 0)) {
+                std::vector<uint8_t> px; int sw, sh;
+                gfx::screenshot_rgba(-1, px, &sw, &sh);
+                if (piden::preview_wanted()) piden::write_preview(px.data(), sw, sh);
+                if (piden::opts.screenshot_every && (frames_ % piden::opts.screenshot_every) == 0) save_bmp(px, sw, sh);
+            }
+            gfx::swap();
+            f3d::end_frame();
+            ++frames_;
+            report();
+            f3d::reset_frame_stats();
+        }
+
+        void shutdown() override {
+            if (!ok_) return;
+            f3d::shutdown();
+            gfx::shutdown();
+            ok_ = false;
+        }
+        uint32_t get_display_framerate() const override { return 60; }
+        float get_resolution_scale() const override { return 1.0f; }
+
+    private:
+        void report() {
+            auto now = Clock::now();
+            if (!piden::opts.show_stats) return;
+            const auto& st = f3d::frame_stats();
+            acc_draws_ += st.draws; acc_tris_ += st.tris; acc_rects_ += st.rects; acc_binds_ += st.tex_binds;
+            if (now - last_report_ < std::chrono::seconds(5)) return;
+            double s = std::chrono::duration<double>(now - last_report_).count();
+            std::printf("[gfx] %.1f presents/s, %.1f dl/s; per present: %.0f draws %.0f tris %.0f rects %.0f tex binds; tex uploads %u (%.1f MB)\n",
+                (frames_ - last_frames_) / s, (dls_ - last_dls_) / s,
+                acc_draws_ / double(frames_ - last_frames_ + 1), acc_tris_ / double(frames_ - last_frames_ + 1),
+                acc_rects_ / double(frames_ - last_frames_ + 1), acc_binds_ / double(frames_ - last_frames_ + 1),
+                gfx::stats().tex_uploads, gfx::stats().tex_bytes / 1048576.0);
+            last_report_ = now; last_frames_ = frames_; last_dls_ = dls_;
+            acc_draws_ = acc_tris_ = acc_rects_ = acc_binds_ = 0;
+        }
+        void save_bmp(const std::vector<uint8_t>& px, int w, int h) {
+            char name[512];
+            std::snprintf(name, sizeof(name), "%s/shot_%05llu.bmp", piden::opts.shot_dir.empty() ? "." : piden::opts.shot_dir.c_str(), (unsigned long long)frames_);
+            SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
+            if (!s) return;
+            for (int y = 0; y < h; y++) std::memcpy((uint8_t*)s->pixels + (size_t)y * s->pitch, &px[(size_t)(h - 1 - y) * w * 4], (size_t)w * 4);
+            SDL_SaveBMP(s, name);
+            SDL_FreeSurface(s);
+        }
+        bool ok_ = false;
+        int last_rt_ = -1;
+        uint64_t frames_ = 0, dls_ = 0, last_frames_ = 0, last_dls_ = 0;
+        uint64_t acc_draws_ = 0, acc_tris_ = 0, acc_rects_ = 0, acc_binds_ = 0;
+        Clock::time_point last_report_;
+    };
+}
+
+namespace piden {
+    std::unique_ptr<ultramodern::renderer::RendererContext> create_renderer(uint8_t* rdram,
+        ultramodern::renderer::WindowHandle window, bool) {
+        return std::make_unique<GlesRenderer>(rdram, window);
+    }
+}

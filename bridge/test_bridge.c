@@ -116,6 +116,63 @@ static void test_stick(void) {
     }
 }
 
+/* ---------------------------------------------------------------------------------------- defaults vs pidenctl */
+/* "a = pad:x, pad:b" -> "a=pad:x,pad:b": compare text without spacing */
+static void squash(const char *in, char *out, size_t n) {
+    size_t k = 0;
+    for (; *in && k + 1 < n; in++) if (*in != ' ' && *in != '\t' && *in != '\r' && *in != '\n') out[k++] = *in;
+    out[k] = 0;
+}
+
+/* path: a file made from DEFAULTS in piden/bindings.py (the Makefile writes it); NULL = skip */
+static void test_defaults_match_pidenctl(const char *path) {
+    begin("built-in defaults match piden/bindings.py DEFAULTS");
+    if (!path) { printf("skipped: no defaults file given (python3 not available)\n"); return; }
+    FILE *f = fopen(path, "r");
+    CHECK(f != NULL);
+    if (!f) return;
+    const char *mine = pdb_default_bindings();
+    char line[256], a[256], b[256];
+    int n = 0;
+    while (fgets(line, sizeof line, f)) {
+        squash(line, a, sizeof a);
+        if (!a[0]) continue;
+        while (*mine == '\n') mine++;
+        const char *e = strchr(mine, '\n');
+        if (*mine == '[') { mine = e ? e + 1 : mine + strlen(mine); while (*mine == '\n') mine++; e = strchr(mine, '\n'); }
+        size_t len = e ? (size_t)(e - mine) : strlen(mine);
+        char tmp[256];
+        snprintf(tmp, sizeof tmp, "%.*s", (int)(len < 255 ? len : 255), mine);
+        squash(tmp, b, sizeof b);
+        if (strcmp(a, b)) { g_fail++; printf("FAIL defaults differ: pidenctl '%s' vs bridge '%s'\n", a, b); }
+        g_checks++;
+        mine += len;
+        n++;
+    }
+    fclose(f);
+    while (*mine == '\n') mine++;
+    CHECK(*mine == 0);                         /* the bridge has no extra lines */
+    CHECK(n >= 30);
+    /* and the file is something the bridge parses completely */
+    char dir[200];
+    snprintf(dir, sizeof dir, "%s/defaults-as-file.ini", g_tmp);
+    FILE *o = fopen(dir, "w");
+    fputs("[default]\n", o);
+    f = fopen(path, "r");
+    while (f && fgets(line, sizeof line, f)) fputs(line, o);
+    if (f) fclose(f);
+    fclose(o);
+    setenv("PIDEN_BINDINGS", dir, 1);
+    unsetenv("PIDEN_RUN"); unsetenv("PG_REMOTE");
+    CHECK_EQ(pdb_init("test"), 0);
+    CHECK_EQ(pdb_reload_bindings(), 0);
+    key(SDL_SCANCODE_X, true);
+    CHECK_EQ(rd(0).buttons, PDB_A);
+    key(SDL_SCANCODE_X, false); rd(0);
+    pdb_shutdown();
+    setenv("PIDEN_BINDINGS", "/nonexistent/bindings.ini", 1);
+}
+
 /* ---------------------------------------------------------------------------------------- keyboard + bindings */
 static void test_keyboard_defaults(void) {
     pdb_pad p;
@@ -553,7 +610,7 @@ static void test_pads(void) {
 static void test_pads(void) { printf("-- pads: skipped (SDL < 2.0.14 has no virtual joysticks)\n"); }
 #endif
 
-int main(void) {
+int main(int argc, char **argv) {
     setenv("SDL_VIDEODRIVER", "dummy", 1);
     setenv("SDL_AUDIODRIVER", "dummy", 1);
     snprintf(g_tmp, sizeof g_tmp, "/tmp/piden-bridge-test-%d", (int)getpid());
@@ -564,6 +621,7 @@ int main(void) {
     test_render_size();
     test_fit();
     test_stick();
+    test_defaults_match_pidenctl(argc > 1 ? argv[1] : NULL);
     test_keyboard_defaults();
     test_bindings_file();
     test_remote();

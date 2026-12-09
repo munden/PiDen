@@ -101,7 +101,7 @@ typedef struct {
 } LItem;
 typedef struct {
     LItem *it;
-    int n, cap, sel;
+    int n, cap, sel, placed;
     float scroll;
     int rowh;
 } List;
@@ -112,6 +112,7 @@ int list_press(List *l, int btn);
 void list_draw(List *l, int x, int y, int w, int h);
 void list_select(List *l, int idx);
 int list_first_selectable(const List *l);
+void list_select_on(List *l);
 
 typedef struct Screen Screen;
 struct Screen {
@@ -234,7 +235,14 @@ void home_reload(Screen *home);
 Screen *settings_new(void);
 Screen *wifi_screen_new(void);
 Screen *bt_screen_new(void);
+Screen *bt_known_screen_new(void);
+Screen *bt_types_screen_new(void);
+Screen *bt_guide_screen_new(int g);
+Screen *bt_scan_screen_new(int g);
 Screen *controllers_screen_new(void);
+Screen *tester_screen_new(void);
+Screen *mapper_screen_new(void);
+Screen *combo_screen_new(void);
 Screen *bindings_screen_new(const char *scope, const char *title);
 Screen *remote_screen_new(void);
 Screen *update_screen_new(void);

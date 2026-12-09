@@ -89,6 +89,10 @@ void pdb_free_right_stick(bool on);
 /* Read the bindings file again ($PIDEN_BINDINGS). Returns the number of lines that were ignored. */
 int  pdb_reload_bindings(void);
 
+/* The built-in default bindings as ini text ([default] section, one `action = sources` per line, in the order of
+ * DEFAULTS in piden/bindings.py). $PIDEN_BINDINGS only holds overrides of these. */
+const char *pdb_default_bindings(void);
+
 /* Rumble on the pad of that player, strength 0..1. */
 void pdb_rumble(int player, float strength, int ms);
 

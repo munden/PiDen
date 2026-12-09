@@ -59,6 +59,7 @@ static struct {
     int deadzone;                  /* percent */
 } B;
 
+/* Mirrors DEFAULTS in piden/bindings.py (pidenctl); bridge/test_bridge.c compares the two (`make -C bridge test`). */
 static const char k_defaults[] =
     "[default]\n"
     "a = pad:a\n"
@@ -81,9 +82,9 @@ static const char k_defaults[] =
     "key.a = key:X\n"
     "key.b = key:C\n"
     "key.z = key:Z\n"
-    "key.start = key:Return\n"
     "key.l = key:A\n"
     "key.r = key:S\n"
+    "key.start = key:Return\n"
     "key.dup = key:T\n"
     "key.ddown = key:G\n"
     "key.dleft = key:F\n"
@@ -870,6 +871,8 @@ static int load_bindings(void) {
     }
     return bad;
 }
+
+const char *pdb_default_bindings(void) { return k_defaults; }
 
 int pdb_reload_bindings(void) {
     if (!G.mx) return 0;
