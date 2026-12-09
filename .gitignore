@@ -1,0 +1,24 @@
+# never commit ROMs or anything made from them
+*.z64
+*.n64
+*.v64
+*.rom
+*.bin
+*.sav
+*.eep
+*.sra
+*.fla
+*.arm64
+*.aarch64
+*.armhf
+*.tar.gz
+/dist/
+/work/
+
+# build output
+/bin/piden-ui
+/build/
+*.o
+__pycache__/
+*.pyc
+/tests/out/
