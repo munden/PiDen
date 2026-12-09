@@ -76,10 +76,23 @@ int list_press(List *l, int btn) {
     return 1;
 }
 
+/* Width left for the description text: toggles and radios keep their control clear. */
+static int desc_w(const LItem *it, int w) {
+    return w - 52 - (it->kind == LK_TOGGLE ? 90 : it->kind == LK_RADIO ? 50 : it->kind == LK_ACTION ? 40 : 0);
+}
+
+/* Number of description lines shown (1 or 2). */
+static int desc_lines(const LItem *it, int w) {
+    int lh = gfx_text_h(F_SMALL);
+    int n = gfx_wrap_h(F_SMALL, it->desc, desc_w(it, w)) / (lh > 0 ? lh : 1);
+    return n >= 2 ? 2 : 1;
+}
+
 static int item_h(const List *l, const LItem *it, int w) {
     if (it->kind == LK_HEADER) return 50;
     if (it->kind == LK_INFO) return gfx_wrap_h(F_BODY, it->label, w - 40) + 20;
-    return it->desc[0] ? l->rowh + 34 : l->rowh;
+    if (!it->desc[0]) return l->rowh;
+    return l->rowh + 34 + (desc_lines(it, w) - 1) * gfx_text_h(F_SMALL);
 }
 
 static void draw_bars(int x, int cy, int sig, Col on, Col off) {
@@ -168,9 +181,15 @@ void list_draw(List *l, int x, int y, int w, int h) {
         int lw = w - 52 - rightw;
         if (lw < 100) lw = 100;
         int th1 = gfx_text_h(F_MED), th2 = gfx_text_h(F_SMALL);
-        int ly = it->desc[0] ? mid - (th1 + th2 + 2) / 2 : mid - th1 / 2;
+        int dl = it->desc[0] ? desc_lines(it, w) : 0;
+        int ly = it->desc[0] ? mid - (th1 + th2 * dl + 2) / 2 : mid - th1 / 2;
         gfx_text(F_MED, it->label, x + 26, ly, fg, AL_LEFT, lw);
-        if (it->desc[0]) gfx_text(F_SMALL, it->desc, x + 26, ly + th1 + 2, C_DIM, AL_LEFT, w - 52);
+        if (it->desc[0]) {
+            int dw = desc_w(it, w);
+            gfx_clip(x + 26, ly + th1 + 2, dw, th2 * dl + 2);
+            gfx_wrap(F_SMALL, it->desc, x + 26, ly + th1 + 2, dw, C_DIM);
+            gfx_clip(x - 10, y - 6, w + 20, h + 12);
+        }
     }
     gfx_clip_off();
     if (total > h) {
@@ -319,7 +338,7 @@ void toast_update_draw(int draw) {
     if (tw > UI_W - 200) tw = UI_W - 200;
     int w = tw + 64, h = 52, x = (UI_W - w) / 2, y = UI_H - HINT_H - 70 + (int)((1.0f - a) * 14.0f);
     gfx_set_alpha((int)(255 * a));
-    gfx_rrect(x - 2, y - 2, w + 4, h + 4, 28, RGBA(58, 186, 255, 120));
+    gfx_rrect(x - 2, y - 2, w + 4, h + 4, 28, RGBA(255, 179, 71, 120));
     gfx_rrect(x, y, w, h, 26, RGBA(24, 30, 44, 245));
     gfx_text(F_BODY, toast_txt, UI_W / 2, y + 12, C_TEXT, AL_CENTER, UI_W - 200);
     gfx_set_alpha(255);

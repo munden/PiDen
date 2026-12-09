@@ -86,7 +86,7 @@ def _status(game_id, g, rom):
 
 
 def list_games():
-    """-> [{id, name, status, detail}] sorted by id."""
+    """-> [{id, name, status, detail}] sorted by game.ini `order` (a number, optional), then by id."""
     out = []
     gd = paths.games_dir()
     try:
@@ -102,8 +102,13 @@ def list_games():
             rom_list = roms.identify_all()
         rom = roms.find_rom(roms._sha_list(g.get("rom_sha1", "")), rom_list)
         st, detail = _status(gid, g, rom)
-        out.append({"id": gid, "name": g.get("name", gid), "status": st, "detail": detail})
-    return out
+        try:
+            order = int(g.get("order", ""))
+        except ValueError:
+            order = 1000
+        out.append((order, {"id": gid, "name": g.get("name", gid), "status": st, "detail": detail}))
+    out.sort(key=lambda t: (t[0], t[1]["id"]))
+    return [d for _, d in out]
 
 
 def _state_path(game_id):

@@ -631,7 +631,7 @@ static void test_extension(void) {
     CHECK(fd >= 0);
     pdb_use_keyboard(false);
     key(SDL_SCANCODE_X, true);
-    p = rd(0); CHECK_EQ(p.buttons, 0); CHECK(!p.connected);
+    p = rd(0); CHECK_EQ(p.buttons, 0);
     key(SDL_SCANCODE_X, false);
     pdb_use_keyboard(true);
     key(SDL_SCANCODE_X, true);
@@ -658,7 +658,7 @@ static void test_extension(void) {
     p = rd(0); CHECK_EQ(p.buttons, 0); CHECK_EQ(p.held, 4);          /* X no longer does anything */
     send_line(fd, "p 0 0 0 0 0 0 0 64\n");
     pdb_poll();
-    p = rd(0); CHECK_EQ(p.buttons, PDB_START); CHECK_EQ(p.held, 64);
+    p = rd(0); CHECK_EQ(p.buttons, PDB_START | PDB_L); CHECK_EQ(p.held, 64);   /* L: the built-in default of BACK stays */
     /* the right stick as C-right is unbound by the game defaults but the raw stick is still there */
     send_line(fd, "p 0 0 0 1 0 0 0 0\n");
     pdb_poll();

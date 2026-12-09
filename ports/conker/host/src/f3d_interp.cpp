@@ -139,6 +139,8 @@ size_t g_tex_bytes = 0;
 constexpr size_t TEX_BUDGET = 40u << 20;
 
 bool g_trace = false;
+bool g_dump = false;
+uint32_t g_task_no = 0, g_dump_task = 0xFFFFFFFF;
 uint32_t g_unknown_ops[256];
 
 // ------------------------------------------------------------------------------------------ helpers
@@ -899,6 +901,7 @@ void run_dl(uint32_t addr) {
         pc += 8;
         const uint32_t op = w0 >> 24;
         g_stats.cmds++;
+        if (g_dump) std::fprintf(stderr, "[dl] %06x: %08x %08x  (cimg %06x w%d  zimg %06x  om %06x %08x  geom %x vp %.0f,%.0f,%.0f,%.0f)\n", pc - 8, w0, w1, S.cimg_addr, S.cimg_w, S.zimg_addr, S.om_h, S.om_l, S.geom, S.vp_scale[0], S.vp_scale[1], S.vp_trans[0], S.vp_trans[1]);
         if (op >= 0x10 && op <= 0x1F) {   // CBFD four-triangle command
             auto f = [](uint32_t w, int sh, int bits) { return (int)((w >> sh) & ((1u << bits) - 1)); };
             int v[12] = {f(w0, 23, 5), f(w0, 18, 5), (f(w0, 15, 3) << 2) | f(w1, 30, 2),
@@ -1115,6 +1118,7 @@ void init(uint8_t* rdram, const Config& cfg) {
     g_rd = rdram;
     g_cfg = cfg;
     g_trace = std::getenv("CONKER_TRACE_DL") != nullptr;
+    if (const char* d = std::getenv("CONKER_DUMP_TASK")) g_dump_task = (uint32_t)std::atoi(d);
     mat_ident(S.proj);
     for (auto& m : S.mv) mat_ident(m);
     S.cc[0][0][0] = 8; S.cc[1][0][0] = 8;
@@ -1137,7 +1141,10 @@ void run_task(uint32_t dl_addr) {
     if (g_cur_target >= 0 && g_targets[g_cur_target].rt < 0) g_cur_target = -1;
     // keep the colour image from the last task if the list does not set one
     if (S.cimg_addr && g_cur_target < 0) select_target();
+    g_dump = (g_task_no == g_dump_task);
+    g_task_no++;
     run_dl(dl_addr);
+    g_dump = false;
     flush();
 }
 

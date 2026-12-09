@@ -88,7 +88,6 @@ pub struct Renderer {
     tex_bytes: usize,
     frame_no: u64,
     vbo: gl::GLuint,
-    vbo_cap: usize,
     quad_vbo: gl::GLuint,
     blit: Program,
     blit_loc_rect: gl::GLint,
@@ -253,7 +252,6 @@ impl Renderer {
             tex_bytes: 0,
             frame_no: 0,
             vbo,
-            vbo_cap: 0,
             quad_vbo,
             blit,
             blit_loc_rect,
@@ -274,10 +272,6 @@ impl Renderer {
 
     pub fn depth_bits(&self) -> u32 {
         if self.depth16 { 16 } else { 24 }
-    }
-
-    pub fn size(&self) -> (u32, u32) {
-        self.size
     }
 
     pub fn texture_bytes(&self) -> usize {
@@ -963,10 +957,6 @@ impl Renderer {
             }
         }
         Some((w, h))
-    }
-
-    pub fn gl(&self) -> &Gl {
-        &self.gl
     }
 
     pub fn reset_stats(&mut self) -> Stats {

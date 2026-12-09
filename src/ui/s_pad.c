@@ -656,7 +656,7 @@ static void bind_draw(Screen *s) {
     action_label(p->act[p->cap_idx], lab, sizeof lab);
     gfx_fill(0, 0, UI_W, UI_H, RGBA(4, 6, 10, 215));
     int w = 880, h = 300, x = (UI_W - w) / 2, y = (UI_H - h) / 2 - 20;
-    gfx_rrect(x - 3, y - 3, w + 6, h + 6, 26, RGBA(58, 186, 255, 120));
+    gfx_rrect(x - 3, y - 3, w + 6, h + 6, 26, RGBA(255, 179, 71, 120));
     gfx_rrect(x, y, w, h, 24, RGBA(26, 33, 48, 255));
     gfx_text(F_MED, lab, x + w / 2, y + 36, C_DIM, AL_CENTER, w - 60);
     gfx_text(F_LARGE, "Press a button or key", x + w / 2, y + 90, C_ACCENT, AL_CENTER, w - 60);

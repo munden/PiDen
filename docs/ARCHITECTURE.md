@@ -116,6 +116,7 @@ id = sm64
 name = Super Mario 64
 year = 1996
 players = 1
+order = 1                  # optional: position on the home screen (lowest first)
 description = One or two sentences.
 rom_label = Super Mario 64 (USA)
 rom_sha1 = 9bef1128717f958171a4afac3ed78ee2bb4e86ce      # comma list allowed

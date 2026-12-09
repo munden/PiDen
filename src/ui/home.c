@@ -119,7 +119,7 @@ static int home_count(void) { return g_ngames + 1; }
 static void card(int cx, int top, int size, int focus, float emph) {
     int x = cx - size / 2;
     gfx_rrect(x - 4, top + 14, size + 8, size + 8, 26, RGBA(0, 0, 0, 70));
-    if (focus) gfx_rrect(x - 4, top - 4, size + 8, size + 8, 26, RGBA(58, 186, 255, (Uint8)(120 + 135 * emph)));
+    if (focus) gfx_rrect(x - 4, top - 4, size + 8, size + 8, 26, RGBA(255, 179, 71, (Uint8)(120 + 135 * emph)));
     gfx_rrect(x, top, size, size, 22, C_PANEL);
 }
 

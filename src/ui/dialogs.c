@@ -279,7 +279,7 @@ void dlg_update(void) {
 static void panel(int *x, int *y, int w, int h) {
     *x = (UI_W - w) / 2;
     *y = (UI_H - h) / 2 - 10;
-    gfx_rrect(*x - 3, *y - 3, w + 6, h + 6, 26, RGBA(58, 186, 255, 90));
+    gfx_rrect(*x - 3, *y - 3, w + 6, h + 6, 26, RGBA(255, 179, 71, 90));
     gfx_rrect(*x, *y, w, h, 24, RGBA(26, 33, 48, 255));
 }
 
