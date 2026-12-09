@@ -67,6 +67,8 @@ int gfx_wrap(int font, const char *s, int x, int y, int w, Col c);
 int gfx_wrap_h(int font, const char *s, int w);
 SDL_Texture *gfx_load_tex(const char *path, int *w, int *h);
 void gfx_tex(SDL_Texture *t, int x, int y, int w, int h, int alpha);
+int gfx_icon(const char *name, int x, int y, int size, Col c);
+void gfx_icon_free(void);
 void gfx_spinner(int cx, int cy, int r, Col c);
 int gfx_save_bmp(const char *path, int out_w); /* current render target contents */
 void gfx_text_cache_stats(int *used, int *cap);

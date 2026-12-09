@@ -361,7 +361,41 @@ int gfx_init(int win_w, int win_h) {
     return 0;
 }
 
+/* White PNG icons from assets/icons, tinted at draw time. Cached (about 20 small textures). */
+#define ICON_N 32
+static struct { char name[24]; SDL_Texture *t; int tried; } icons[ICON_N];
+
+void gfx_icon_free(void) {
+    for (int i = 0; i < ICON_N; i++) {
+        if (icons[i].t) SDL_DestroyTexture(icons[i].t);
+        memset(&icons[i], 0, sizeof icons[i]);
+    }
+}
+
+/* Draws icon NAME into a size x size box at (x, y) tinted c. Returns 0 on success, -1 if missing. */
+int gfx_icon(const char *name, int x, int y, int size, Col c) {
+    int i;
+    for (i = 0; i < ICON_N && icons[i].name[0]; i++) if (!strcmp(icons[i].name, name)) break;
+    if (i == ICON_N) return -1;
+    if (!icons[i].name[0]) {
+        scpy(icons[i].name, sizeof icons[i].name, name);
+        static const char *dirs[] = {"%s/assets/icons/%s.png", "assets/icons/%s.png"};
+        for (int d = 0; d < 2 && !icons[i].t; d++) {
+            char p[700];
+            if (d == 0) snprintf(p, sizeof p, dirs[0], g_home, name); else snprintf(p, sizeof p, dirs[1], name);
+            icons[i].t = gfx_load_tex(p, NULL, NULL);
+        }
+    }
+    if (!icons[i].t) return -1;
+    SDL_SetTextureColorMod(icons[i].t, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(icons[i].t, (Uint8)(c.a * g_alpha / 255));
+    SDL_Rect d = {x + g_dx, y + g_dy, size, size};
+    SDL_RenderCopy(ren, icons[i].t, NULL, &d);
+    return 0;
+}
+
 void gfx_shutdown(void) {
+    gfx_icon_free();
     tc_clear();
     if (rr_tex) { SDL_DestroyTexture(rr_tex); rr_tex = NULL; }
     for (int i = 0; i < F_COUNT; i++) if (fonts[i]) { TTF_CloseFont(fonts[i]); fonts[i] = NULL; }
