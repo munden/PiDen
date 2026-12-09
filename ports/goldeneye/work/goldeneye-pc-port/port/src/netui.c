@@ -98,7 +98,7 @@ int netUiEnabled(void)
     if (en < 0) { const char *h = getenv("GE_NET_HOST"); en = (h && *h) ? 1 : 0; }
     return en;
 }
-int netUiIsOpen(void) { return U.state != UI_OFF; }
+int netUiIsOpen(void) { return U.state != UI_OFF && !(U.state == UI_STARTING && netMatchPhase() >= 2); }
 
 static void toast(int bad, const char *fmt, ...)
 {
@@ -108,6 +108,15 @@ static void toast(int bad, const char *fmt, ...)
     va_end(ap);
     U.msgBad = bad;
     U.msgUntil = netNowUs() + 6000000;
+}
+
+static int envInt(const char *s)
+{
+    int v = 0, neg = 0;
+    if (!s) return 0;
+    if (*s == '-') { neg = 1; s++; }
+    while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
+    return neg ? -v : v;
 }
 
 static void initOnce(void)
@@ -121,18 +130,18 @@ static void initOnce(void)
     e = getenv("GE_NET_HOST");
     snprintf(U.host, sizeof U.host, "%s", (e && *e) ? e : "pi.munden.org");
     e = getenv("GE_NET_PORT");
-    U.port = (e && atoi(e) > 0) ? atoi(e) : 27007;
+    U.port = (e && envInt(e) > 0) ? envInt(e) : 27007;
     e = getenv("GE_NET_AUTO");
     if (e && !strcmp(e, "host")) U.autoMode = 1;
     if (e && !strcmp(e, "join")) U.autoMode = 2;
     e = getenv("GE_NET_AUTO_N");
-    U.autoN = (e && atoi(e) >= 2) ? atoi(e) : 2;
+    U.autoN = (e && envInt(e) >= 2) ? envInt(e) : 2;
     U.autoOpen = getenv("GE_NET_AUTOOPEN") != NULL || U.autoMode;
     netSettingsDefault(&U.set);
     e = getenv("GE_NET_AUTO_STAGE");
-    if (e && atoi(e) >= NETSET_STAGE_MIN && atoi(e) <= NETSET_STAGE_MAX) U.set.stage = (uint8_t)atoi(e);
+    if (e && envInt(e) >= NETSET_STAGE_MIN && envInt(e) <= NETSET_STAGE_MAX) U.set.stage = (uint8_t)envInt(e);
     e = getenv("GE_NET_AUTO_LENGTH");
-    if (e && atoi(e) >= 0 && atoi(e) <= NETSET_LEN_MAX) U.set.length = (uint8_t)atoi(e);
+    if (e && envInt(e) >= 0 && envInt(e) <= NETSET_LEN_MAX) U.set.length = (uint8_t)envInt(e);
     U.createMax = 2;
 }
 
@@ -655,13 +664,13 @@ void netUiTick(void)
             {   /* GE_NET_LOCALTEST=N: start an N player match on this machine alone (debug: engine without network) */
                 static int once;
                 const char *lt = getenv("GE_NET_LOCALTEST");
-                if (lt && atoi(lt) >= 2 && !once) {
+                if (lt && envInt(lt) >= 2 && !once) {
                     NetStart st;
                     once = 1;
                     memset(&st, 0, sizeof st);
-                    st.players = (uint8_t)atoi(lt); st.yourPlayer = 0; st.hostPlayer = 0; st.seed = 1;
+                    st.players = (uint8_t)envInt(lt); st.yourPlayer = 0; st.hostPlayer = 0; st.seed = 1;
                     netSettingsDefault(&U.set);
-                    { const char *e2 = getenv("GE_NET_AUTO_STAGE"); if (e2 && atoi(e2) > 0) U.set.stage = (uint8_t)atoi(e2); }
+                    { const char *e2 = getenv("GE_NET_AUTO_STAGE"); if (e2 && envInt(e2) > 0) U.set.stage = (uint8_t)envInt(e2); }
                     st.settingsLen = sizeof U.set;
                     memcpy(st.settings, &U.set, sizeof U.set);
                     netMatchBegin(&st);

@@ -26,6 +26,7 @@
 #include "stan.h"
 #include "mpmenu.h"
 #include "lv.h"
+#include "gun.h"
 #include "system.h"
 
 #include "net.h"
@@ -183,6 +184,15 @@ static void killPlayer(int k)
     set_cur_player(prev);
 }
 
+static void respawnPlayer(int k)
+{
+    extern void mp_respawn_handler(void);
+    s32 prev = get_cur_playernum();
+    set_cur_player(k);
+    mp_respawn_handler();
+    set_cur_player(prev);
+}
+
 /* Move player k toward (x,z); y is derived by the engine from the tile. Snaps (also y) when far or `snap`. */
 static float placePlayer(int k, float x, float y, float z, int snap)
 {
@@ -237,7 +247,7 @@ static void aimPlayer(int k, float theta, float verta)
     if (!p) return;
     dt = wrap180(theta - p->vv_theta);
     dv = verta - p->vv_verta;
-    if (fabsf(dt) > 90.0f || fabsf(dv) > 60.0f) { p->vv_theta = theta; p->vv_verta = verta; return; }
+    if (__builtin_fabsf(dt) > 90.0f || __builtin_fabsf(dv) > 60.0f) { p->vv_theta = theta; p->vv_verta = verta; return; }
     p->vv_theta += dt * 0.6f;
     p->vv_verta += dv * 0.6f;
     if (p->vv_theta < 0.0f) p->vv_theta += 360.0f;
@@ -463,7 +473,7 @@ static void debugCommands(void)
         int a;
         if (!strncmp(line, "tpto", 4) && sscanf(line + 4, "%d", &a) == 1) {          /* put me next to player a */
             struct player *o = PL(a);
-            if (o) placePlayer(M.me, o->field_488.collision_position.f[0] + 90.0f, o->field_488.collision_position.f[1],
+            if (o) placePlayer(M.me, o->field_488.collision_position.f[0] + 45.0f, o->field_488.collision_position.f[1],
                                o->field_488.collision_position.f[2], 1);
         } else if (!strncmp(line, "face", 4) && sscanf(line + 4, "%d", &a) == 1) {    /* aim at player a */
             struct player *o = PL(a), *m = PL(M.me);
@@ -471,15 +481,25 @@ static void debugCommands(void)
                 float dx = o->field_488.collision_position.f[0] - m->field_488.collision_position.f[0];
                 float dz = o->field_488.collision_position.f[2] - m->field_488.collision_position.f[2];
                 float dy = o->field_488.collision_position.f[1] - m->field_488.collision_position.f[1];
-                m->vv_theta = 360.0f - (atan2f(dx, dz) * 180.0f / 3.14159265f);
+                m->vv_theta = 360.0f - (__builtin_atan2f(dx, dz) * 180.0f / 3.14159265f);
                 if (m->vv_theta >= 360.0f) m->vv_theta -= 360.0f;
-                m->vv_verta = atan2f(dy, sqrtf(dx * dx + dz * dz)) * 180.0f / 3.14159265f;
+                m->vv_verta = __builtin_atan2f(dy, sqrtf(dx * dx + dz * dz)) * 180.0f / 3.14159265f;
             }
         } else if (!strncmp(line, "tp", 2) && sscanf(line + 2, "%f %f %f", &x, &y, &z) == 3) {
             placePlayer(M.me, x, y, z, 1);
+        } else if (!strncmp(line, "gun", 3)) {
+            extern s32 get_ammo_in_hands_weapon(enum GUNHAND);
+            s32 prev = get_cur_playernum();
+            int k;
+            for (k = 0; k < M.n; k++) {
+                set_cur_player(k);
+                sysLogPrintf(LOG_NOTE, "netdbg: player %d holds item %d ammo %d", k, (int)getCurrentPlayerWeaponId(GUNRIGHT), (int)get_ammo_in_hands_weapon(GUNRIGHT));
+            }
+            set_cur_player(prev);
         } else if (!strncmp(line, "pos", 3)) {
             RPose r; int k;
             for (k = 0; k < M.n; k++) { readPose(k, &r); sysLogPrintf(LOG_NOTE, "netdbg: player %d at %.0f %.0f %.0f theta %.0f verta %.0f dead %d health %.2f", k, r.x, r.y, r.z, r.theta, r.verta, r.flags & 1, PL(k) ? PL(k)->bondhealth : -1.0f); }
+            { char kb[96]; int a2 = 0, j2; for (k = 0; k < M.n; k++) for (j2 = 0; j2 < M.n; j2++) a2 += snprintf(kb + a2, sizeof kb - (size_t)a2, "%d ", g_playerPlayerData[k].kill_counts[j2]); sysLogPrintf(LOG_NOTE, "netdbg: kills[killer][victim] %s", kb); }
         } else if (!strncmp(line, "hurt", 4) && sscanf(line + 4, "%d", &a) == 1 && PL(a) && M.isHost) {
             s32 prev = get_cur_playernum();
             set_cur_player(a);
@@ -513,6 +533,9 @@ static void applyClient(uint64_t now)
         if (M.armour[k] != M.lastArmour[k] || k != M.me) p->bondarmour = M.armour[k] / 200.0f;
         M.lastHealth[k] = M.health[k]; M.lastArmour[k] = M.armour[k];
         if (M.dead[k] && !p->bonddead) killPlayer(k);
+        /* a puppet that is alive on the host but still dead here: the death screen of a puppet never gets its
+         * respawn button press in time, so respawn it explicitly (the pose snap puts it in the right place) */
+        else if (k != M.me && !M.dead[k] && p->bonddead && fresh) { respawnPlayer(k); M.pose[k].at = now; }
     }
     if (M.haveSnap) {
         int j;
